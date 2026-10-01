@@ -96,6 +96,49 @@
         "cve",
         "reporting"
       ]
+    },
+    {
+      "name": "rl-protect-audit",
+      "version": "1.1.0",
+      "description": "Single-command supply chain security audit skill. Runs the full rl-appsec pipeline — assessor, triager, investigator, remediator — in sequence with phase gates and full transparency, then optionally opens the interactive report (rl-protect-run-report) for click-to-triage review. Requires rl-appsec-agent.",
+      "source": "./plugins/rl-protect-audit",
+      "category": "security",
+      "tags": [
+        "appsec",
+        "vulnerability-triage",
+        "supply-chain",
+        "security",
+        "spectra-assure"
+      ]
+    },
+    {
+      "name": "rl-protect-run-report",
+      "version": "1.0.0",
+      "description": "Opens the interactive HTML security report and connects its action buttons to Claude Code. Regenerates the report, starts the local bridge, launches the report in the browser, and runs a watch loop that processes Triage / Suppress / Accept / Fix clicks automatically. Requires rl-appsec-agent.",
+      "source": "./plugins/rl-protect-run-report",
+      "category": "security",
+      "tags": [
+        "appsec",
+        "supply-chain",
+        "security",
+        "spectra-assure",
+        "reporting"
+      ]
+    },
+    {
+      "name": "rl-appsec-agent",
+      "version": "2.2.0",
+      "description": "Four-agent application security pipeline for Spectra Assure. rl-appsec-assessor scans dependencies and writes a remediation plan; rl-appsec-triager verifies findings against NVD, OSV.dev, and GitHub Advisory; rl-appsec-investigator analyses malware exposure; rl-appsec-remediator implements fixes with a re-scan gate and runs tests. Includes the Claude Code report bridge (MCP server) so finding actions in the HTML report reach a live Claude session.",
+      "source": "./plugins/rl-appsec-agent",
+      "category": "security",
+      "tags": [
+        "appsec",
+        "vulnerability-triage",
+        "hardening",
+        "supply-chain",
+        "security",
+        "spectra-assure"
+      ]
     }
   ]
 }

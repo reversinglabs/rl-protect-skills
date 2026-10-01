@@ -7,3 +7,7 @@ dist/
 build/
 *.egg
 .eggs/
+.coverage
+.claude/
+CLAUDE.md
+plans/

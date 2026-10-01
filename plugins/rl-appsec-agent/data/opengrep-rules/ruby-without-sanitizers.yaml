@@ -1,0 +1,42 @@
+# Generic Ruby taint rule -- WITHOUT sanitizers.
+# Fires whenever attacker-controlled input reaches the sink at all, sanitized or not.
+# Paired with ruby-with-sanitizers.yaml (see that file's header for the classification
+# logic). The `pattern-sinks` list carries a single sentinel line that taint-check.py
+# substitutes with the per-finding sink pattern(s) at runtime -- do not remove or reindent
+# that line. Sources are kept identical to the with-sanitizers variant;
+# only pattern-sanitizers is omitted here.
+rules:
+  - id: rl-taint-without-sanitizers
+    mode: taint
+    languages:
+      - ruby
+    severity: WARNING
+    message: >-
+      Attacker-controlled input reaches the vulnerable sink (a sanitizer may or may not be
+      present -- compare against the with-sanitizers variant).
+    options:
+      symbolic_propagation: true
+    pattern-sources:
+      # Rails / Sinatra
+      - pattern: params[...]
+      - pattern: params.fetch(...)
+      - pattern: request.query_parameters
+      - pattern: request.body.read
+      - pattern: cookies[...]
+      - pattern: request.headers[...]
+      # Rack
+      - pattern: env['rack.input'].read
+      - pattern: env['QUERY_STRING']
+      # CLI / environment
+      - pattern: ARGV
+      - pattern: ENV[...]
+      - pattern: ENV.fetch(...)
+      # File / stdin (local input). NB: outbound-network *responses* (Net::HTTP.get(...),
+      # URI.open(...).read) are deliberately NOT sources here -- they collide with network sinks,
+      # producing a self-taint false "exploitable". Add that SSRF-response class per-CVE.
+      - pattern: File.read(...)
+      - pattern: STDIN.gets
+      - pattern: STDIN.read
+      - pattern: gets
+    pattern-sinks:
+      - pattern: __RL_SINK_PLACEHOLDER__

@@ -1,0 +1,20 @@
+{
+  "name": "rl-protect-audit",
+  "version": "1.1.0",
+  "description": "Single-command supply chain security audit skill. Runs the full rl-appsec pipeline - assessor, triager, investigator, remediator - in sequence with phase gates and full transparency, then optionally opens the interactive report (rl-protect-run-report) for click-to-triage review. Requires rl-appsec-agent.",
+  "author": {
+    "name": "ReversingLabs",
+    "email": "secure.software@reversinglabs.com",
+    "url": "https://www.reversinglabs.com"
+  },
+  "homepage": "https://github.com/ReversingLabs/rl-protect-skills",
+  "repository": "https://github.com/ReversingLabs/rl-protect-skills",
+  "license": "MIT",
+  "keywords": [
+    "appsec",
+    "vulnerability-triage",
+    "supply-chain",
+    "security",
+    "spectra-assure"
+  ]
+}

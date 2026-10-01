@@ -29,6 +29,7 @@ Exit codes:
     2   Report file not found, invalid JSON, or no packages in report.
 """
 
+from __future__ import annotations
 import argparse
 import json
 import sys

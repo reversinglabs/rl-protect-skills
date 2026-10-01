@@ -1,0 +1,64 @@
+{
+    "rl-profile": {
+        "schema": 1,
+        "name": "Open Source [baseline]",
+        "info": "Spectra Assure analysis configuration that offers protection against malware, tampering, and actively exploited vulnerabilities.",
+        "timestamp": "2026-01-01T12:00:00+0000",
+        "configuration": {
+            "policy": {
+                "min_catalogue": 5,
+                "rl_scan_level": 3,
+                "rl_auto_approval": false,
+                "assessments": {
+                    "secrets": {
+                        "ignored": true
+                    },
+                    "licenses": {
+                        "ignored": true
+                    },
+                    "vulnerabilities": {
+                        "ignored": false,
+                        "detections": {
+                            "mandate": "fail",
+                            "exploit": "warning",
+                            "malware": "fail",
+                            "critical": "warning"
+                        }
+                    },
+                    "hardening": {
+                        "ignored": true
+                    },
+                    "tampering": {
+                        "ignored": false,
+                        "ml_hunting": "warning"
+                    },
+                    "malware": {
+                        "ignored": false,
+                        "rl_analyst": "fail",
+                        "rl_scanner": "fail",
+                        "suspicious": "warning",
+                        "dependency": {
+                            "develop": "warning",
+                            "release": "fail"
+                        },
+                        "detections": {
+                            "adware": "fail",
+                            "riskware": "warning",
+                            "protestware": "warning",
+                            "spam": "fail"
+                        }
+                    }
+                },
+                "governance": {
+                    "community": {
+                        "min_package_age": 30,
+                        "min_version_age": 1,
+                        "allow": [],
+                        "block": []
+                    }
+                },
+                "overrides": {}
+            }
+        }
+    }
+}

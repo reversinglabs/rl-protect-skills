@@ -14,7 +14,7 @@ Use this skill when the user wants a Markdown file generated from a saved `rl-pr
 ### Script location
 
 ```
-${CLAUDE_SKILL_DIR}/scripts/
+${CLAUDE_PLUGIN_ROOT}/skills/rl-protect-report/scripts/
   make_report.py    — parses rl-protect JSON and writes a Markdown report file
 ```
 
@@ -31,7 +31,7 @@ Default output path: `rl-protect.report.md` in the working directory. Pass a cus
 ### Running the script
 
 ```bash
-python ${CLAUDE_SKILL_DIR}/scripts/make_report.py [options] --no-error-code
+python ${CLAUDE_PLUGIN_ROOT}/skills/rl-protect-report/scripts/make_report.py [options] --no-error-code
 ```
 
 **Always pass `--no-error-code`** so that a REJECT result does not color the terminal output as an error. Exit code 2 (file not found, invalid JSON) is never suppressed.
@@ -66,19 +66,19 @@ When no `--template` is given the defaults match `expanded`.
 
 ```bash
 # Default (expanded): rejected packages with simplified assessment and vulnerabilities
-python ${CLAUDE_SKILL_DIR}/scripts/make_report.py --no-error-code
+python ${CLAUDE_PLUGIN_ROOT}/skills/rl-protect-report/scripts/make_report.py --no-error-code
 
 # Concise: summary table and version update plan only
-python ${CLAUDE_SKILL_DIR}/scripts/make_report.py --template concise --no-error-code
+python ${CLAUDE_PLUGIN_ROOT}/skills/rl-protect-report/scripts/make_report.py --template concise --no-error-code
 
 # Verbose: full detail including policy violations and override audit
-python ${CLAUDE_SKILL_DIR}/scripts/make_report.py --template verbose --no-error-code
+python ${CLAUDE_PLUGIN_ROOT}/skills/rl-protect-report/scripts/make_report.py --template verbose --no-error-code
 
 # Template with override: expanded but suppress the vulnerability table
-python ${CLAUDE_SKILL_DIR}/scripts/make_report.py --template expanded --no-vulnerabilities --no-error-code
+python ${CLAUDE_PLUGIN_ROOT}/skills/rl-protect-report/scripts/make_report.py --template expanded --no-vulnerabilities --no-error-code
 
 # Custom paths
-python ${CLAUDE_SKILL_DIR}/scripts/make_report.py --report scan/results.json --output docs/security-report.md --no-error-code
+python ${CLAUDE_PLUGIN_ROOT}/skills/rl-protect-report/scripts/make_report.py --report scan/results.json --output docs/security-report.md --no-error-code
 ```
 
 ---

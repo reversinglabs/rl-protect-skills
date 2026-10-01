@@ -1,0 +1,20 @@
+{
+  "name": "rl-protect-run-report",
+  "version": "1.0.0",
+  "description": "Opens the interactive HTML security report and connects its action buttons to Claude Code. Regenerates the report, starts the local bridge, launches the report in the browser, and runs a watch loop that processes Triage / Suppress / Accept / Fix clicks automatically. Requires rl-appsec-agent.",
+  "author": {
+    "name": "ReversingLabs",
+    "email": "secure.software@reversinglabs.com",
+    "url": "https://www.reversinglabs.com"
+  },
+  "homepage": "https://github.com/ReversingLabs/rl-protect-skills",
+  "repository": "https://github.com/ReversingLabs/rl-protect-skills",
+  "license": "MIT",
+  "keywords": [
+    "appsec",
+    "supply-chain",
+    "security",
+    "spectra-assure",
+    "reporting"
+  ]
+}

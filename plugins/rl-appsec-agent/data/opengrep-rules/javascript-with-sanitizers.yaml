@@ -1,0 +1,59 @@
+# Generic JavaScript/TypeScript taint rule -- WITH sanitizers.
+# Fires only when attacker-controlled input reaches the sink WITHOUT passing through a
+# recognised sanitizer. Paired with javascript-without-sanitizers.yaml: comparing which of
+# the two variants fires tells exploitable (both) from sanitized (without-only) from
+# no-tainted-flow (neither). The `pattern-sinks` list carries a single sentinel line that
+# taint-check.py substitutes with the per-finding sink pattern(s) at runtime -- do not remove
+# or reindent that line.
+#
+# The pattern-sources / pattern-sanitizers below are generic and broad-spectrum, not
+# sink-tailored: under-detection of a sanitizer falls back to "exploitable" (the safe
+# direction), never the reverse. Tune per-CVE if a specific advisory needs it.
+rules:
+  - id: rl-taint-with-sanitizers
+    mode: taint
+    languages:
+      - javascript
+      - typescript
+    severity: WARNING
+    message: >-
+      Attacker-controlled input reaches the vulnerable sink without passing through a
+      recognised sanitizer.
+    options:
+      symbolic_propagation: true
+    pattern-sources:
+      # Express
+      - pattern: $REQ.query
+      - pattern: $REQ.params
+      - pattern: $REQ.body
+      - pattern: $REQ.headers
+      - pattern: $REQ.cookies
+      # .get(...) must be receiver-constrained: an unconstrained $REQ.get(...) matches ANY
+      # .get call (axios.get, got.get, Map.get, config.get) -- which both re-admits the
+      # network-response source class excluded below and self-taints .get-shaped network
+      # sinks (axios.get(...) etc.) to a false "exploitable" on every call.
+      - patterns:
+          - pattern: $REQ.get(...)
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|context)$
+      # Process / environment
+      - pattern: process.argv
+      - pattern: process.env
+      - pattern: process.env[...]
+      # File (local input). NB: outbound-network *responses* (fetch(...).then(r=>r.json()),
+      # axios.get(...).then(...)) are deliberately NOT sources here -- they collide with network
+      # sinks, producing a self-taint false "exploitable". Add that SSRF-response class per-CVE.
+      - pattern: fs.readFileSync(...)
+      - pattern: fs.readFile(...)
+      - pattern: fs.promises.readFile(...)
+    pattern-sanitizers:
+      - pattern: encodeURIComponent(...)
+      - pattern: DOMPurify.sanitize(...)
+      - pattern: validator.escape(...)
+      - pattern: path.basename(...)
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+      - pattern: connection.escape(...)
+    pattern-sinks:
+      - pattern: __RL_SINK_PLACEHOLDER__

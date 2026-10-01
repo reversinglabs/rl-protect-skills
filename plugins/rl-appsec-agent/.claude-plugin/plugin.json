@@ -1,0 +1,22 @@
+{
+  "name": "rl-appsec-agent",
+  "version": "2.2.0",
+  "description": "Four-agent application security pipeline for Spectra Assure. rl-appsec-assessor scans dependencies and writes a remediation plan; rl-appsec-triager verifies findings against NVD, OSV.dev, and GitHub Advisory; rl-appsec-investigator analyses malware exposure; rl-appsec-remediator implements fixes with a re-scan gate and runs tests.",
+  "author": {
+    "name": "ReversingLabs",
+    "email": "secure.software@reversinglabs.com",
+    "url": "https://www.reversinglabs.com"
+  },
+  "homepage": "https://github.com/ReversingLabs/rl-protect-skills",
+  "repository": "https://github.com/ReversingLabs/rl-protect-skills",
+  "license": "MIT",
+  "keywords": [
+    "appsec",
+    "vulnerability-triage",
+    "hardening",
+    "supply-chain",
+    "security",
+    "spectra-assure",
+    "rl-protect"
+  ]
+}

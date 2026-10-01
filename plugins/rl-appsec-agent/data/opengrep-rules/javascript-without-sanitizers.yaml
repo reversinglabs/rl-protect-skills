@@ -1,0 +1,47 @@
+# Generic JavaScript/TypeScript taint rule -- WITHOUT sanitizers.
+# Fires whenever attacker-controlled input reaches the sink at all, sanitized or not.
+# Paired with javascript-with-sanitizers.yaml (see that file's header for the classification
+# logic). The `pattern-sinks` list carries a single sentinel line that taint-check.py
+# substitutes with the per-finding sink pattern(s) at runtime -- do not remove or reindent
+# that line. Sources are kept identical to the with-sanitizers variant;
+# only pattern-sanitizers is omitted here.
+rules:
+  - id: rl-taint-without-sanitizers
+    mode: taint
+    languages:
+      - javascript
+      - typescript
+    severity: WARNING
+    message: >-
+      Attacker-controlled input reaches the vulnerable sink (a sanitizer may or may not be
+      present -- compare against the with-sanitizers variant).
+    options:
+      symbolic_propagation: true
+    pattern-sources:
+      # Express
+      - pattern: $REQ.query
+      - pattern: $REQ.params
+      - pattern: $REQ.body
+      - pattern: $REQ.headers
+      - pattern: $REQ.cookies
+      # .get(...) must be receiver-constrained: an unconstrained $REQ.get(...) matches ANY
+      # .get call (axios.get, got.get, Map.get, config.get) -- which both re-admits the
+      # network-response source class excluded below and self-taints .get-shaped network
+      # sinks (axios.get(...) etc.) to a false "exploitable" on every call.
+      - patterns:
+          - pattern: $REQ.get(...)
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|context)$
+      # Process / environment
+      - pattern: process.argv
+      - pattern: process.env
+      - pattern: process.env[...]
+      # File (local input). NB: outbound-network *responses* (fetch(...).then(r=>r.json()),
+      # axios.get(...).then(...)) are deliberately NOT sources here -- they collide with network
+      # sinks, producing a self-taint false "exploitable". Add that SSRF-response class per-CVE.
+      - pattern: fs.readFileSync(...)
+      - pattern: fs.readFile(...)
+      - pattern: fs.promises.readFile(...)
+    pattern-sinks:
+      - pattern: __RL_SINK_PLACEHOLDER__

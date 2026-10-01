@@ -27,7 +27,9 @@ rl-profile
     .rl_auto_approval              — auto-approve packages that pass (boolean)
     .assessments{}                 — one entry per check category (see below)
     .governance.community          — age gates and allow/block pattern lists
-    .overrides{}                   — keyed by policy rule ID (SQ-prefixed)
+    .acceptance{}                  — natural language risk acceptance statements, keyed by assessment category (see below)
+    .overrides{}                   — keyed by policy rule ID (SQ- or TH-prefixed; not CVE)
+    .modeling                      — threat model: a single free-text prose string giving the AI triager general judgment context (trust boundaries, deployment, priorities). Optional; default absent/empty (see below)
 ```
 
 ---
@@ -105,6 +107,51 @@ governance.community
 
 ---
 
+### Risk acceptance configuration
+
+Acceptance statements are natural language expressions of risk tolerance that the AI triager uses to automatically accept findings within the stated bounds. They are grouped by assessment category — the same categories as `assessments` (`secrets`, `licenses`, `vulnerabilities`, `hardening`, `tampering`, `malware`).
+
+```
+acceptance.{category}[]
+  .enabled                         — true/false; false suspends the statement without deleting it
+  .statement                       — natural language risk tolerance (what the AI reasons against)
+  .audit.author                    — who added the statement
+  .audit.timestamp                 — ISO-8601, when it was added
+  .audit.reason                    — human justification for adding this statement (paper trail)
+```
+
+**Example:**
+```json
+"acceptance": {
+  "vulnerabilities": [
+    {
+      "enabled": true,
+      "statement": "We accept ReDoS vulnerabilities in npm packages. At our request volumes worst case is a ~100ms delay.",
+      "audit": {
+        "author": "user@example.com",
+        "timestamp": "2026-05-22T10:00:00+02:00",
+        "reason": "Reviewed with security team — no user-controlled input reaches the affected regex paths."
+      }
+    }
+  ],
+  "hardening": [
+    {
+      "enabled": true,
+      "statement": "All hardening findings are acceptable — this is an internal CLI tool, not a public-facing service.",
+      "audit": {
+        "author": "user@example.com",
+        "timestamp": "2026-05-22T10:00:00+02:00",
+        "reason": "Threat model reviewed — no external attack surface."
+      }
+    }
+  ]
+}
+```
+
+Valid categories: `secrets`, `licenses`, `vulnerabilities`, `hardening`, `tampering`, `malware`.
+
+---
+
 ### Policy overrides
 
 Overrides change the effective status of specific policy rule violations by their rule ID.
@@ -122,6 +169,26 @@ overrides.{SQxxxxx | THxxxxx}
 Setting `blocker` to `pass` means the rule never blocks a scan. Setting it to `fail` elevates a warning to a failure.
 
 ---
+
+### Threat model configuration
+
+`configuration.policy.modeling` is a single free-text **prose string** — the project's threat model. It gives the AI triager *general* judgment context (the counterpart to acceptance's *targeted* per-finding rules): which inputs an attacker can control (trust boundaries), the deployment/exposure, and priorities. It is **not** a rule set — no categories, no audit block, just the string. Default is absent/empty (no threat model).
+
+```
+modeling                           — a free-text string, e.g.
+  "Internal CLI tool run by operators. Config files and CLI args are
+   operator-controlled, not attacker-reachable. No inbound network."
+```
+
+The triager uses it to shape verdicts/severity and, most importantly, trust-boundary reachability (a taint source the model designates operator-controlled makes a finding not-attacker-controllable). It never auto-accepts a finding — that stays acceptance's job.
+
+#### Set or clear the threat model
+
+**Trigger:** user wants to set, change, or remove the project threat model / "what an attacker can control" context.
+
+1. To set: write the prose to `configuration.policy.modeling` (overwrite any existing value). If the user describes their deployment loosely, compose a concise paragraph covering deployment, trust boundaries (which inputs are attacker-controlled vs operator-controlled), and priorities.
+2. To clear: remove the `modeling` key (or set it to `""`).
+3. Save and validate as usual (`modeling` must be a string).
 
 ### Tasks
 
@@ -219,6 +286,44 @@ Setting `blocker` to `pass` means the rule never blocks a scan. Setting it to `f
 
 ---
 
+#### Add a risk acceptance statement
+
+**Trigger:** user wants to express a risk tolerance that the AI triager should apply automatically.
+
+**Steps:**
+1. Ask for: the assessment category, the risk tolerance statement, and the reason for accepting this risk.
+2. Ask for the author if not known from context. Prefer email addresses.
+3. Check whether a statement with the same or very similar wording already exists in that category. If so, warn the user and ask whether to replace or add alongside it.
+4. Append the new entry to `acceptance.{category}[]` with `enabled: true` and `audit` fields populated. Set `audit.timestamp` to the current ISO-8601 time.
+5. Update `.timestamp` and write the file.
+
+**Output summary format:**
+
+```
+### Risk acceptance statement added — {profile name}
+
+| Field | Value |
+|---|---|
+| Category | {category} |
+| Statement | {statement} |
+| Reason | {reason} |
+| Author | {author} |
+```
+
+---
+
+#### Disable or remove a risk acceptance statement
+
+**Trigger:** user wants to suspend or permanently remove an acceptance statement.
+
+**Steps:**
+1. List all current statements across all categories and ask the user to identify which one.
+2. If suspending: set `enabled: false` and confirm. The statement remains in the file but will be ignored by the triager.
+3. If removing: delete the entry from the list entirely.
+4. Update `.timestamp` and write the file.
+
+---
+
 #### Add or update a policy override
 
 **Trigger:** user wants to suppress or downgrade a specific policy rule violation by its SQ rule ID.
@@ -236,7 +341,7 @@ Setting `blocker` to `pass` means the rule never blocks a scan. Setting it to `f
 
 | Field | Value |
 |---|---|
-| Rule | {SQxxxxx} |
+| Rule | {SQxxxxx | THxxxxx} |
 | Overridden to | {pass / warning} |
 | Scope | {organization / group / any} |
 | Reason | {reason} |
@@ -275,10 +380,12 @@ Read the profile file and present it in this format:
 - Min package age: {N} days · Min version age: {N} days
 - Allow rules: {N}  ·  Block rules: {N}
 
+**Risk acceptance:** {N} statements across {N} categories
+
 **Policy overrides:** {N} active
 ```
 
-Follow with a table of governance rules and overrides if any exist.
+Follow with a table of governance rules, acceptance statements, and overrides if any exist.
 
 ---
 
@@ -290,4 +397,32 @@ Follow with a table of governance rules and overrides if any exist.
 - When adding audit entries, always require a `reason`. Do not allow empty reason strings.
 - If the user tries to set a severity value other than `pass`, `warning`, or `fail`, reject it and list the valid options.
 - If the user tries to ignore all six assessments simultaneously, warn them that this would result in every package passing regardless of content.
+- When adding an acceptance statement, always require a non-empty `reason` in audit — the statement captures the tolerance, the reason captures the business justification.
+- Valid acceptance categories are the same six as assessments: `secrets`, `licenses`, `vulnerabilities`, `hardening`, `tampering`, `malware`. Reject any other category name.
+- Before confirming any change, validate the result (see **Validate before finishing**) and fix anything it flags.
 - After every write, confirm the file path and summarize only the fields that were changed.
+
+---
+
+### Validate before finishing
+
+The report's profile editor gates every save through a single validator. Hold conversational edits to the same bar, so a change made here can never produce a profile the editor — or `rl-protect scan` — would reject.
+
+After writing the file, validate it:
+
+1. **Run the validator (authoritative).** It ships with the `rl-appsec-agent` plugin. If that plugin is installed, locate its `scripts/validator.py` and run:
+   ```
+   python {path}/rl-appsec-agent/scripts/validator.py {profile_path}
+   ```
+   Exit 0 prints `profile is valid`; exit 1 lists every problem. Fix each and re-run until it passes.
+
+2. **If the validator is not reachable, self-check against the same invariants:**
+   - `schema` is `1`; `configuration.policy` is present.
+   - Every assessment severity is `pass`/`warning`/`fail`. Detection severities may be **omitted** (the scanner's built-in level applies) but never set to anything else.
+   - Not all six assessments are `ignored`.
+   - `min_catalogue`/`rl_scan_level` are integers 1–10; `min_package_age`/`min_version_age` are non-negative integers.
+   - Each allow/block rule has a valid `pkg:` PURL pattern (only `*` is a wildcard) and an `audit.author`.
+   - Each acceptance statement has a non-empty `statement` and an `audit.author`.
+   - Each override key is a valid `SQ#####` or `TH#####` code (CVE ids can't be overridden — accept those), `blocker` is `pass` or `fail`, and `audit` has both a `reason` and an `author`.
+
+Never leave the user with a profile that fails validation.

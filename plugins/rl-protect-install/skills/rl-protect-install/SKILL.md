@@ -19,6 +19,11 @@ rl-protect --version
 
 If this succeeds, inform the user of the installed version and ask whether they want to upgrade or proceed directly to connection setup via `rl-protect-connect`. Do not reinstall unless the user asks.
 
+**Minimum supported version: 1.1.0.0.** The appsec pipeline uses the artifact-selection flags
+(`--target-python` / `--target-os` / `--target-arch` / `--target-libc`) that 1.1.0.0 introduced; an
+older CLI rejects them and the scan fails. If the installed version is below 1.1.0.0, tell the user an
+upgrade is required (Step 5) rather than working around it.
+
 ---
 
 ### Step 2 — Check Python and pip

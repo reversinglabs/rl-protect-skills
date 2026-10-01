@@ -1,0 +1,88 @@
+# Generic Python taint rule -- WITH sanitizers.
+# Fires only when attacker-controlled input reaches the sink WITHOUT passing through a
+# recognised sanitizer. Paired with python-without-sanitizers.yaml: comparing which of the
+# two variants fires tells exploitable (both) from sanitized (without-only) from
+# no-tainted-flow (neither). The `pattern-sinks` list carries a single sentinel line that
+# taint-check.py substitutes with the per-finding sink pattern(s) at runtime -- do not remove
+# or reindent that line.
+#
+# The pattern-sources / pattern-sanitizers below are generic and broad-spectrum, not
+# sink-tailored: under-detection of a sanitizer falls back to "exploitable" (the safe
+# direction), never the reverse. Tune per-CVE if a specific advisory needs it.
+rules:
+  - id: rl-taint-with-sanitizers
+    mode: taint
+    languages:
+      - python
+    severity: WARNING
+    message: >-
+      Attacker-controlled input reaches the vulnerable sink without passing through a
+      recognised sanitizer.
+    options:
+      symbolic_propagation: true
+    pattern-sources:
+      # Flask
+      - pattern: flask.request.args
+      - pattern: flask.request.form
+      - pattern: flask.request.values
+      - pattern: flask.request.json
+      - pattern: flask.request.get_json(...)
+      - pattern: flask.request.data
+      - pattern: flask.request.cookies
+      - pattern: flask.request.headers
+      - pattern: flask.request.files
+      - pattern: request.args
+      - pattern: request.form
+      - pattern: request.values
+      - pattern: request.json
+      - pattern: request.get_json(...)
+      - pattern: request.data
+      - pattern: request.cookies
+      - pattern: request.headers
+      - pattern: request.files
+      # Django
+      - pattern: request.GET
+      - pattern: request.POST
+      - pattern: request.body
+      - pattern: request.COOKIES
+      - pattern: request.META
+      - pattern: request.FILES
+      # FastAPI / Starlette
+      - pattern: $REQ.query_params
+      - pattern: $REQ.path_params
+      - patterns:
+          - pattern: await $REQ.json()
+      - patterns:
+          - pattern: await $REQ.body()
+      # CLI / environment. parse_args() results carry the CLI input in real tools (bare
+      # sys.argv reads are rare). NB known blind spot: click/typer/FastAPI *injected*
+      # handler parameters have no syntactic source and cannot be modeled generically --
+      # a "no tainted flow" verdict on such code is weak evidence.
+      - pattern: sys.argv
+      - pattern: $AP.parse_args(...)
+      - pattern: os.environ
+      - pattern: os.environ[...]
+      - pattern: os.getenv(...)
+      # File / stdin (local input). NB: outbound-network *responses* (requests.get(...).text,
+      # urlopen(...).read()) are deliberately NOT sources here -- they collide with network sinks
+      # like requests.get(...), producing a self-taint false "exploitable" on every call. That
+      # niche SSRF-response-processing source class must be added per-CVE, not generically.
+      - pattern: open(...).read()
+      - pattern: $P.read_text(...)
+      - pattern: $P.read_bytes(...)
+      - pattern: sys.stdin
+      - pattern: sys.stdin.read()
+      - pattern: input(...)
+    pattern-sanitizers:
+      - pattern: shlex.quote(...)
+      - pattern: html.escape(...)
+      - pattern: markupsafe.escape(...)
+      - pattern: flask.escape(...)
+      - pattern: bleach.clean(...)
+      - pattern: django.utils.html.escape(...)
+      - pattern: urllib.parse.quote(...)
+      - pattern: os.path.basename(...)
+      - pattern: int(...)
+      - pattern: float(...)
+    pattern-sinks:
+      - pattern: __RL_SINK_PLACEHOLDER__

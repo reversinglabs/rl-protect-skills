@@ -1,0 +1,384 @@
+{
+    "version": 6,
+    "ui-display": {
+        "issues": [
+            {
+                "category": "threats",
+                "personas": [
+                    "security"
+                ],
+                "policies": [
+                    "threats.json"
+                ],
+                "enumeration": {
+                    "prefix": "SQ",
+                    "ranges": [
+                        {
+                            "id-label": null,
+                            "id-first": 30101,
+                            "id-last": 30253
+                        }
+                    ]
+                },
+                "localization": [
+                    {
+                        "label": "Malware Detection",
+                        "language": "en-US"
+                    }
+                ]
+            },
+            {
+                "category": "vulnerabilities",
+                "personas": [
+                    "security",
+                    "developer"
+                ],
+                "policies": [
+                    "vulnerabilities.json"
+                ],
+                "enumeration": {
+                    "prefix": "SQ",
+                    "ranges": [
+                        {
+                            "id-label": null,
+                            "id-first": 31101,
+                            "id-last": 31107
+                        }
+                    ]
+                },
+                "localization": [
+                    {
+                        "label": "Known Vulnerabilities",
+                        "language": "en-US"
+                    }
+                ]
+            },
+            {
+                "category": "signatures",
+                "personas": [
+                    "developer"
+                ],
+                "policies": [
+                    "signatures.json"
+                ],
+                "enumeration": {
+                    "prefix": "SQ",
+                    "ranges": [
+                        {
+                            "id-label": null,
+                            "id-first": 20101,
+                            "id-last": 20136
+                        }
+                    ]
+                },
+                "localization": [
+                    {
+                        "label": "Digital Signatures",
+                        "language": "en-US"
+                    }
+                ]
+            },
+            {
+                "category": "hardening",
+                "personas": [
+                    "developer"
+                ],
+                "policies": [
+                    "windows.json",
+                    "linux.json"
+                ],
+                "enumeration": {
+                    "prefix": "SQ",
+                    "ranges": [
+                        {
+                            "id-label": "windows",
+                            "id-first": 14101,
+                            "id-last": 14162
+                        },
+                        {
+                            "id-label": "linux",
+                            "id-first": 18101,
+                            "id-last": 18115
+                        }
+                    ]
+                },
+                "localization": [
+                    {
+                        "label": "Application Hardening",
+                        "language": "en-US"
+                    }
+                ]
+            },
+            {
+                "category": "integrity",
+                "personas": [
+                    "security"
+                ],
+                "policies": [
+                    "integrity.json"
+                ],
+                "enumeration": {
+                    "prefix": "SQ",
+                    "ranges": [
+                        {
+                            "id-label": null,
+                            "id-first": 25101,
+                            "id-last": 25105
+                        }
+                    ]
+                },
+                "localization": [
+                    {
+                        "label": "Package Integrity",
+                        "language": "en-US"
+                    }
+                ]
+            },
+            {
+                "category": "containers",
+                "personas": [
+                    "operations",
+                    "developer"
+                ],
+                "policies": [
+                    "containers.json"
+                ],
+                "enumeration": {
+                    "prefix": "SQ",
+                    "ranges": [
+                        {
+                            "id-label": null,
+                            "id-first": 40101,
+                            "id-last": 41106
+                        }
+                    ]
+                },
+                "localization": [
+                    {
+                        "label": "Container Security",
+                        "language": "en-US"
+                    }
+                ]
+            },
+            {
+                "category": "secrets",
+                "personas": [
+                    "security",
+                    "developer"
+                ],
+                "policies": [
+                    "secrets.json"
+                ],
+                "enumeration": {
+                    "prefix": "SQ",
+                    "ranges": [
+                        {
+                            "id-label": null,
+                            "id-first": 34101,
+                            "id-last": 34404
+                        }
+                    ]
+                },
+                "localization": [
+                    {
+                        "label": "Sensitive Information",
+                        "language": "en-US"
+                    }
+                ]
+            },
+            {
+                "category": "licenses",
+                "personas": [
+                    "compliance",
+                    "developer"
+                ],
+                "policies": [
+                    "licenses.json"
+                ],
+                "enumeration": {
+                    "prefix": "SQ",
+                    "ranges": [
+                        {
+                            "id-label": null,
+                            "id-first": 12101,
+                            "id-last": 12408
+                        }
+                    ]
+                },
+                "localization": [
+                    {
+                        "label": "License Compliance",
+                        "language": "en-US"
+                    }
+                ]
+            },
+            {
+                "category": "hunting",
+                "personas": [
+                    "security"
+                ],
+                "policies": [
+                    "hunting.json"
+                ],
+                "enumeration": {
+                    "prefix": "TH",
+                    "ranges": [
+                        {
+                            "id-label": "behaviors",
+                            "id-first": 15101,
+                            "id-last": 15110
+                        },
+                        {
+                            "id-label": "authors",
+                            "id-first": 15401,
+                            "id-last": 15405
+                        },
+                        {
+                            "id-label": "ml-hunting",
+                            "id-first": 15501,
+                            "id-last": 15502
+                        },
+                        {
+                            "id-label": "behaviors",
+                            "id-first": 16101,
+                            "id-last": 16131
+                        },
+                        {
+                            "id-label": "behaviors",
+                            "id-first": 16501,
+                            "id-last": 16509
+                        },
+                        {
+                            "id-label": "behaviors",
+                            "id-first": 16601,
+                            "id-last": 16605
+                        },
+                        {
+                            "id-label": "behaviors",
+                            "id-first": 16701,
+                            "id-last": 16705
+                        },
+                        {
+                            "id-label": "behaviors",
+                            "id-first": 16801,
+                            "id-last": 16805
+                        },
+                        {
+                            "id-label": "networking",
+                            "id-first": 17101,
+                            "id-last": 17137
+                        },
+                        {
+                            "id-label": "sanctions",
+                            "id-first": 18101,
+                            "id-last": 18302
+                        },
+                        {
+                            "id-label": "ml-malware",
+                            "id-first": 19101,
+                            "id-last": 19105
+                        },
+                        {
+                            "id-label": "community",
+                            "id-first": 30101,
+                            "id-last": 30115
+                        }
+                    ]
+                },
+                "localization": [
+                    {
+                        "label": "Threat Hunting",
+                        "language": "en-US"
+                    }
+                ]
+            },
+            {
+                "category": "diff-hunting",
+                "personas": [
+                    "security"
+                ],
+                "policies": [
+                    "hunting.json"
+                ],
+                "enumeration": {
+                    "prefix": "TH",
+                    "ranges": [
+                        {
+                            "id-label": null,
+                            "id-first": 20101,
+                            "id-last": 20117
+                        }
+                    ]
+                },
+                "localization": [
+                    {
+                        "label": "Differential Analysis",
+                        "language": "en-US"
+                    }
+                ]
+            }
+        ],
+        "assessments": [
+            {
+                "category": "secrets",
+                "vertical": "Compliance",
+                "localization": [
+                    {
+                        "label": "Secrets",
+                        "language": "en-US"
+                    }
+                ]
+            },
+            {
+                "category": "licenses",
+                "vertical": "Compliance",
+                "localization": [
+                    {
+                        "label": "Licenses",
+                        "language": "en-US"
+                    }
+                ]
+            },
+            {
+                "category": "vulnerabilities",
+                "vertical": "Security",
+                "localization": [
+                    {
+                        "label": "Vulnerabilities",
+                        "language": "en-US"
+                    }
+                ]
+            },
+            {
+                "category": "hardening",
+                "vertical": "Security",
+                "localization": [
+                    {
+                        "label": "Hardening",
+                        "language": "en-US"
+                    }
+                ]
+            },
+            {
+                "category": "tampering",
+                "vertical": "Threats",
+                "localization": [
+                    {
+                        "label": "Tampering",
+                        "language": "en-US"
+                    }
+                ]
+            },
+            {
+                "category": "malware",
+                "vertical": "Threats",
+                "localization": [
+                    {
+                        "label": "Malware",
+                        "language": "en-US"
+                    }
+                ]
+            }
+        ]
+    }
+}

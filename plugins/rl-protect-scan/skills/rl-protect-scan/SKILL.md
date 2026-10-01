@@ -97,7 +97,12 @@ rl-protect scan pkg:{type}/{package}@{version},... \
 
 **Full manifest scan:**
 
-Scan a package manifest or lock file to assess supply chain risks.
+Scan a package manifest or lock file to assess supply chain risks. **Prefer the lock file** when one
+exists (`package-lock.json`/`pnpm-lock.yaml`, `poetry.lock`/`uv.lock`, `Gemfile.lock`) — it pins every
+dependency to an exact resolved version. To include transitive dependencies add `transitive` to the
+scope (`--check-deps=release,transitive`); on a lock that walk is cheap and exact (pre-resolved
+entries, no network re-resolution). For a full audit of an existing project directory, use the
+`rl-protect-audit` skill, which auto-discovers and prefers lock files for you.
 
 ```bash
 rl-protect scan {path-to-manifest-or-lock-file} \
