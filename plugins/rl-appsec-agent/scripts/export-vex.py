@@ -130,6 +130,8 @@ def resolve_status(finding: dict) -> "tuple[str, str | None, str | None]":
         if rem_status in (None, "blocked"):
             notes = remediation.get("blocker") or triage.get("notes")
             return "affected", None, notes
+        if rem_status == "skipped" and remediation.get("deferred") == "develop_only":
+            return "affected", None, remediation.get("summary") or triage.get("notes")
         if rem_status == "skipped":
             return "under_investigation", None, triage.get("notes")
 

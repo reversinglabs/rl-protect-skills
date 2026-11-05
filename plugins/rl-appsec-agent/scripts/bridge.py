@@ -278,8 +278,8 @@ def stop_signal_path() -> Path:
 
 def bridge_token() -> str:
     """Per-session capability secret shared with the generated report. Read from
-    .rl-protect/plan/bridge-token, minted (0600) if absent so it is STABLE across the
-    skill's regenerate-then-serve ordering — make-report.py mints/reads the same
+    .rl-protect/plan/bridge-token, minted (0600) if absent; `serve --report` renews it and
+    re-renders unless --keep-token (renew_bridge_token) — make-report.py mints/reads the same
     file and embeds the value, and every mutating request must echo it. A blind
     cross-origin/CSRF caller can't read the report HTML, so can't supply it."""
     p = token_path()
@@ -298,6 +298,36 @@ def bridge_token() -> str:
     except OSError:
         pass
     return tok
+
+
+def _replace_token(p: Path, data: bytes) -> bool:
+    temporary = p.with_name(f"{p.name}.tmp{os.getpid()}")
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+        os.replace(temporary, p)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        return False  # a token file held open elsewhere keeps its value
+    return True
+
+
+def renew_bridge_token() -> bool:
+    p = token_path()
+    try:
+        previous = p.read_bytes()
+    except OSError:
+        previous = None
+    if not _replace_token(p, secrets.token_urlsafe(32).encode("utf-8")):
+        return False
+    if regenerate_report():
+        return True
+    if previous:
+        _replace_token(p, previous)
+    print("[bridge] the report could not be re-rendered; kept its session token", file=sys.stderr)
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -394,6 +424,36 @@ def export_vex_file() -> "tuple[Path | None, str]":
     if proc.returncode != 0 or not out.exists():
         return None, (proc.stderr.strip() or "export failed")
     return out, ""
+
+
+# The copy must never carry the session token; a report whose settings do not match is refused.
+_REPORT_COPY_SETTINGS = (
+    (re.compile(r'window\.RL_BRIDGE_PORT=[^;\n]*;'), 'window.RL_BRIDGE_PORT=0;'),
+    (re.compile(r'window\.RL_BRIDGE_TOKEN="(?:[^"\\\n]|\\.)*";'), 'window.RL_BRIDGE_TOKEN="";window.RL_REPORT_SNAPSHOT=true;'),
+    (re.compile(r'window\.RL_PROFILE_PATH="(?:[^"\\\n]|\\.)*";'), 'window.RL_PROFILE_PATH="";'),
+)
+
+
+def report_copy_name(today: "datetime | None" = None) -> str:
+    folder = re.sub(r"[^A-Za-z0-9._-]+", "-", project_dir().name).strip("-.") or "project"
+    return f"{folder}-sscs-report-{(today or datetime.now()).strftime('%Y-%m-%d')}.html"
+
+
+def report_copy() -> "tuple[str | None, str]":
+    if not (REPORT_FILE and REPORT_FILE.exists()):
+        return None, "no report configured"
+    try:
+        html = REPORT_FILE.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None, "the report could not be read"
+    token = bridge_token()
+    for pattern, replacement in _REPORT_COPY_SETTINGS:
+        if len(pattern.findall(html)) != 1:
+            return None, "the report's bridge settings could not be removed"
+        html = pattern.sub(lambda _match: replacement, html)
+    if token and token in html:
+        return None, "the report still carries the session token"
+    return html, ""
 
 
 def run_remove_version(purl: str, version: str) -> "tuple[bool, str]":
@@ -858,6 +918,32 @@ def load_profile(override: "str | None" = None) -> "tuple[bool, Path, dict | Non
     return False, p, default_profile(), ""
 
 
+def _profile_document(path: Path) -> dict:
+    try:
+        loaded = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"{path} could not be read ({exc}); fix or remove it, then try again.") from None
+    inner = loaded.get("rl-profile", loaded) if isinstance(loaded, dict) else None
+    if not isinstance(inner, dict):
+        raise ValueError(f"{path} could not be read (no rl-profile object); fix or remove it, then try again.")
+    return inner
+
+
+def fork_base(selected: str, project) -> dict:
+    value = str(selected or "").strip()
+    root = Path(project)
+    if value in _PRESET_IDS or value in ("portal", "folder"):
+        for candidate in (layout.profile_file(root), root / "rl-profile.json"):
+            if candidate.exists():
+                return _profile_document(candidate)
+        preset_id = value if value in _PRESET_IDS else "hardened"
+        preset = Path(__file__).resolve().parent.parent / "data" / "profiles" / f"rl-oss-{preset_id}.json"
+        return _deep_merge(default_profile(), _profile_document(preset))
+    if not value or not Path(value).is_absolute():
+        raise ValueError(f"invalid profile base: {value or '(empty)'}")
+    return _profile_document(Path(value))
+
+
 def save_profile(profile: dict, override: "str | None" = None,
                  confine: bool = True, plan=None) -> "tuple[bool, str]":
     """Validate (schema/severities/not-all-ignored), stamp timestamp, write. Writes to
@@ -1065,6 +1151,22 @@ class _BridgeHTTPHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _serve_report_copy(self):
+        html, err = report_copy()
+        if err:
+            self._json(404 if err == "no report configured" else 500, {"ok": False, "error": err})
+            return
+        body = html.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Disposition", f'attachment; filename="{report_copy_name()}"')
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Expose-Headers", "Content-Disposition")
+        self._cors()
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_OPTIONS(self):
         self.send_response(204)
         self._cors()
@@ -1103,10 +1205,13 @@ class _BridgeHTTPHandler(BaseHTTPRequestHandler):
             return
         # The remaining GETs return project data (conversations, the profile, queued findings),
         # so they require the token just like the mutating endpoints -> no cross-origin leak.
-        if parsed.path in ("/thread", "/threads", "/profile", "/profile-presets", "/actions", "/stages", "/vex", "/screenshot") and not self._authed(require_json=False):
+        if parsed.path in ("/thread", "/threads", "/profile", "/profile-presets", "/actions", "/stages", "/vex", "/report-copy", "/screenshot") and not self._authed(require_json=False):
             return
         if parsed.path == "/vex":
             self._serve_vex()
+            return
+        if parsed.path == "/report-copy":
+            self._serve_report_copy()
             return
         if parsed.path == "/screenshot":
             self._serve_screenshot((parse_qs(parsed.query).get("id") or [""])[0])
@@ -1579,11 +1684,15 @@ def main(argv=None):
     report_opt, argv = _extract_opt(argv, "--report")
     if report_opt:
         REPORT_FILE = Path(report_opt).resolve()
+    keep_token = "--keep-token" in argv
+    argv = [a for a in argv if a != "--keep-token"]
     mode = argv[0] if argv else "mcp"
     port = bridge_port()
 
     if mode == "serve":
         httpd = make_http_server(port)
+        if REPORT_FILE and not keep_token:
+            renew_bridge_token()
         served = f"; report at http://127.0.0.1:{port}/" if REPORT_FILE else ""
         print(f"[bridge] HTTP listening on http://127.0.0.1:{port} "
               f"(queue: {queue_path()}){served}", file=sys.stderr)

@@ -1,6 +1,6 @@
 {
   "name": "rl-protect-report",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Converts an rl-protect JSON report into a structured Markdown document with per-package findings, vulnerability tables, and a prioritized version update plan.",
   "author": {
     "name": "ReversingLabs",

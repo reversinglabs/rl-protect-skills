@@ -64,7 +64,7 @@ Before scanning, check whether a profile file exists. Look in these locations in
 
 The profile path (if found) is used in both the scan and the plan import — find it once and reuse it.
 
-**Scan-safe profile (important).** The rl-protect **scanner rejects our own policy keys** `acceptance` and `modeling` (it errors `Invalid configuration.policy key`, even when the value is empty). So if the profile contains either key, do **not** pass it verbatim to `rl-protect scan`. Instead write a temporary **scan-safe copy** to `{tmp_dir}` with `configuration.policy.acceptance` and `configuration.policy.modeling` removed (keep everything else, including `overrides`, which are scanner-native), and pass **that** to the scan. Pass the **original, full** profile to `plan.py create` in Step 3 (so acceptance rules and the threat model are imported into the plan). This "scan with the stripped copy, create with the full profile" split is the standard handling.
+**Profile.** rl-protect 1.2.0 or newer is required. It accepts the profile's own `acceptance` and `modeling` policy keys, so pass the same profile file to `rl-protect scan` and to `plan.py create` in Step 3 (so acceptance rules and the threat model are imported into the plan).
 
 Scan each manifest to its own report file named by ecosystem, written under the project's
 `.rl-protect/reports/` folder (all pipeline artifacts live under `.rl-protect/`). Create that
@@ -77,7 +77,7 @@ mkdir -p {manifest-dir}/.rl-protect/reports
 ```bash
 # {scope} = the target's recommended_scope: "release,transitive" for a kind:lock (add
 # --transitive-depth 1), or "release" for a kind:manifest.
-# With profile (pass the SCAN-SAFE copy — acceptance + modeling stripped; see Step 2 note):
+# With profile (the same file Step 3 imports; see Step 2b note):
 rl-protect scan {scan-target} \
     --check-deps={scope} \
     --profile {profile-path} \
@@ -136,6 +136,11 @@ The flags it produces look like this; **never hand-assemble them**:
 - **Re-scanning an existing plan?** Do not re-derive the target — read it back with
   `python {plan.py} target-flags --plan {plan}` and paste the output into the scan command, so the
   re-scan resolves exactly the artifacts the plan was built from.
+- **The profile sets the platform?** When the rl-profile you scan with (`--profile`) carries any
+  `configuration.target` field, `$TARGET` is empty: pass NO `--target-*` flags (they make rl-protect
+  ignore the profile's platform; it fills any field the profile leaves out from this machine), and
+  pass `--target-from profile` instead of `--target-json` to `plan.py create`. On a re-scan
+  `target-flags --plan {plan} --profile <that profile>` prints nothing for it.
 
 **Use the `recommended_scope` discovery returned for each target.**
 
@@ -157,7 +162,7 @@ a transitive walk on a `kind:manifest` target). Default `--transitive-depth` to 
 specifies otherwise:
 
 ```bash
-# With profile (pass the SCAN-SAFE copy — acceptance + modeling stripped; see Step 2 note):
+# With profile (the same file Step 3 imports; see Step 2b note):
 rl-protect scan {manifest-or-lock-file} \
     --check-deps=release,transitive \
     --transitive-depth {N} \
@@ -326,6 +331,8 @@ python {plan.py} findings --plan {plan_path} --untriaged
 ```
 
 If the result is an empty array, assessment is complete — do not invoke rl-appsec-triager. If CVEs remain, hand off to rl-appsec-triager with the plan path.
+
+Either way, tell the user about every scan warning: `plan.py export` → `analysis.report.manifests[].warnings` holds rl-protect's warning texts per manifest. Quote each verbatim with its manifest file — for example a package declared private that resolves on the public registry, a possible dependency-confusion attack. A warning changes no verdict and needs no plan write.
 
 ---
 

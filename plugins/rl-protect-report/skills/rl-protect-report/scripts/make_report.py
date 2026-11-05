@@ -126,18 +126,24 @@ def build_reverse_deps(all_packages):
 
 
 def find_inclusion(target_purl, reverse_deps):
-    all_paths = []
+    root_paths = []
+    cycle_paths = []
     queue = deque([[target_purl]])
     while queue:
         path = queue.popleft()
         parents = reverse_deps.get(path[-1], [])
+        fresh = [p for p in parents if p not in path]
         if not parents:
-            all_paths.append(list(reversed(path)))
+            root_paths.append(list(reversed(path)))
+        elif not fresh:
+            # A cycle tops a chain only when no real root exists and it does not loop back to the target.
+            if target_purl not in parents:
+                cycle_paths.append(list(reversed(path)))
         else:
-            for parent in parents:
-                if parent not in path:
-                    queue.append(path + [parent])
+            for parent in fresh:
+                queue.append(path + [parent])
 
+    all_paths = root_paths or cycle_paths
     if not all_paths or all_paths == [[target_purl]]:
         return None
 
@@ -569,7 +575,10 @@ def _format_duration(duration_str):
             return f"{h}h {m}m"
         if m > 0:
             return f"{m}m {int(s)}s"
-        return f"{s:.1f}s".rstrip("0").rstrip(".")  + "s" if "." in f"{s:.1f}" else f"{int(s)}s"
+        secs = f"{s:.1f}"
+        if secs.endswith(".0"):
+            secs = secs[:-2]
+        return f"{secs}s"
     except (IndexError, ValueError):
         return duration_str
 

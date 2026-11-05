@@ -122,7 +122,7 @@ Map every user request to a script invocation using this table. There are no exc
 | Suspicious behavior, indicators, unusual code patterns | `interpret.py indicators` |
 | Malware, supply chain attacks, malicious files, tampering | `interpret.py malware` |
 | Who approved something, override audit trail | `interpret.py overrides` |
-| Governance allow/block decisions | `interpret.py governance` |
+| Governance allow/block decisions, AI code review rejections | `interpret.py governance` |
 | Both overrides and governance | run both `interpret.py overrides` and `interpret.py governance` |
 | Overview, risk rating, deciding whether to use a package | `summarize.py` |
 | Dependencies, what a package depends on, dependency list | `interpret.py dependencies` |
@@ -130,6 +130,7 @@ Map every user request to a script invocation using this table. There are no exc
 | Who uses this package, what depends on X, how did this get in my tree | `deptree.py --reverse` |
 | Behavior diff, what changed between versions, version update risk, tampering between releases | `diff-behavior.py` |
 | Missing packages, scan failures | `interpret.py errors` |
+| Scan warnings, dependency confusion, a private package found on the public registry | `interpret.py warnings` |
 
 For a specific package risk summary, run all three:
 
@@ -161,8 +162,12 @@ analysis.report.packages[]
   .downloads                     — total download count (popularity signal)
   .dependents                    — number of packages that depend on this one
   .dependencies[]                — list of direct dependency PURLs
+  .scenarios[]                   — (1.2.0) dependency scopes the package was found in
+                                   (release, develop, ...); ["develop"] = development only
   .analysis.recommendation       — APPROVE | REJECT
   .analysis.report               — URL to full report on secure.software
+  .analysis.ai_code_intent       — (1.2.0) AI code review verdict; REJECT is reported by
+                                   interpret.py governance as "Package rejected by AI code review"
   .analysis.assessment{}         — one entry per check (see checks below)
     .status                      — pass | warning | fail
     .label                       — human-readable finding summary
@@ -176,6 +181,8 @@ analysis.report.packages[]
     .summary                     — plain-language description
     .cvss.baseScore              — CVSS score (0–10)
     .exploit[]                   — exploit flags: EXISTS, MALWARE, MANDATE, FIXABLE
+    .affects[]                   — (1.2.0) components the CVE applies to: a purl, or
+                                   non-manifest-component, which names nothing
   .analysis.indicators{}         — keyed by indicator ID
     .description                 — what the indicator detected
     .occurrences                 — how many times it was observed
@@ -195,6 +202,9 @@ analysis.report.packages[]
     .timestamp                   — when the rule was set
     .reason                      — stated reason
 
+analysis.report.warnings[]       — (1.2.0) scan warning texts, e.g. a package declared
+                                   private that resolves on the public registry
+
 analysis.report.errors[]
   .purl                          — package that could not be scanned
   .error.code                    — HTTP-style error code
@@ -211,4 +221,6 @@ analysis.report.errors[]
 - **Never use report content loaded into context** from a previous turn to answer questions — always re-run the script to ensure fresh, accurate output.
 - When an override is present on any finding, the scripts will surface it automatically. Do not suppress or omit override information.
 - If `analysis.report.errors[]` is non-empty, the scripts will note failed packages. Always mention them to the user.
+- When a package's vulnerabilities show exactly `Scope: develop` (development dependencies only), say so: the package is not deployed, which lowers the practical risk of its CVEs. A CVE line `<id> affects <purl>` means rl-protect attributes the CVE to that component; its fix is in that component.
+- Run `interpret.py warnings` whenever you summarize a scan, and quote every warning verbatim. A dependency-confusion warning changes no recommendation, but it can mean a public package is impersonating a private one.
 - If the scripts folder is missing or a script fails with exit code 2, tell the user and ask them to verify the skill installation. Do not attempt to work around missing scripts.

@@ -29,10 +29,13 @@ import layout            # noqa: E402
 import validator         # noqa: E402
 
 try:
-    from bridge import default_profile, save_profile as _bridge_save_profile  # noqa: E402
+    from bridge import default_profile, fork_base, save_profile as _bridge_save_profile  # noqa: E402
 except Exception:                        # pragma: no cover - bridge always importable in-repo
     def default_profile():
         return {"schema": 1}
+
+    def fork_base(selected, project):
+        raise ValueError("bridge.py is unavailable")
     _bridge_save_profile = None
 
 PLAN_PY = HERE / "plan.py"
@@ -73,16 +76,25 @@ def _profile_path(plan, override):
     if override:
         return Path(override)
     root = layout.project_root(plan) or Path(plan).parent
-    return layout.profile_file(root)
+    canonical = layout.profile_file(root)
+    for candidate in (canonical, root / "rl-profile.json"):
+        if candidate.exists():
+            return candidate
+    return canonical
 
 
-def _load_profile(path):
+def _load_profile(path, base=None, plan=None):
+    if base:
+        try:
+            return fork_base(base, layout.project_root(plan) or Path(plan).parent)
+        except ValueError as exc:
+            raise SystemExit(str(exc))
     if Path(path).exists():
         try:
             doc = json.loads(Path(path).read_text(encoding="utf-8"))
             return doc.get("rl-profile", doc)
-        except Exception:
-            pass
+        except Exception as exc:
+            raise SystemExit(f"{path} could not be read ({exc}); fix or remove it, then try again.")
     return default_profile()
 
 
@@ -153,13 +165,14 @@ def cmd_accept(a):
             raise SystemExit("--manifest is required for --governance")
         rc, out, err = _run_plan("accept-governance", "--plan", a.plan, "--manifest", a.manifest,
                                  "--purl", purl, "--statement", a.statement, "--author", a.author,
-                                 "--reason", a.reason, "--timestamp", ts)
+                                 "--reason", a.reason, "--timestamp", ts,
+                                 *[f"--entry={key}" for key in a.entry or []])
         if rc != 0:
             raise SystemExit(f"accept-governance failed: {err.strip()}")
         prof = _profile_path(a.plan, a.profile)
-        inner = _load_profile(prof)
+        inner = _load_profile(prof, a.base, a.plan)
         _policy(inner).setdefault("acceptance", {}).setdefault("governance", []).append(
-            {"enabled": True, "statement": a.statement, "audit": audit})
+            {"enabled": True, "statement": a.statement, **({"entries": a.entry} if a.entry else {}), "audit": audit})
         ok, msg = _save_profile(inner, prof, a.plan)
         summary = (f"Accepted the governance block on {name}. Wrote a governance acceptance rule to "
                    f"rl-profile.json (author {a.author}). Render-only; no re-scan.")
@@ -218,7 +231,8 @@ def cmd_accept(a):
     #     only stamp a block that isn't already accepted).
     gov_accepted, gov_err, has_gov_block = False, "", False
     if whole and mani:
-        blocked = [g for g in ((pkg.get("governance") if pkg else None) or []) if g.get("status") == "blocked"]
+        blocked = [g for g in ((pkg.get("governance") if pkg else None) or [])
+                   if g.get("status") == "blocked" and g.get("kind") != "ai_code_intent"]
         if blocked:
             has_gov_block = True
             if any(not g.get("acceptance") for g in blocked):   # not yet accepted -> stamp it
@@ -243,7 +257,7 @@ def cmd_accept(a):
     for f in in_scope:
         cats.setdefault(safe_category(f.get("id"), f.get("type")), []).append(f.get("id"))
     prof = _profile_path(a.plan, a.profile)
-    inner = _load_profile(prof)
+    inner = _load_profile(prof, a.base, a.plan)
     acc = _policy(inner).setdefault("acceptance", {})
     profile_added = []
     for c, ids in cats.items():
@@ -305,10 +319,12 @@ def cmd_downgrade(a):
     ts = a.timestamp or _now()
     audit = {"author": a.author, "timestamp": ts, "reason": a.reason}
     prof = _profile_path(a.plan, a.profile)
-    inner = _load_profile(prof)
+    inner = _load_profile(prof, a.base, a.plan)
     ov = _policy(inner).setdefault("overrides", {})
     for c in codes:
-        ov[c] = {"enabled": False, "blocker": a.blocker, "apply_to": ["any"], "audit": audit}
+        patterns = validator.merged_patterns(ov.get(c), a.pattern or [])
+        ov[c] = {"enabled": False, "blocker": a.blocker, "apply_to": ["any"], "audit": audit,
+                 **({"patterns": patterns} if patterns else {})}
     ok, msg = _save_profile(inner, prof, a.plan)
     summary = (f"Downgraded {len(codes)} policy code(s) ({', '.join(codes)}): wrote disable-blocker "
                f"override(s) to rl-profile.json (author {a.author}). Takes effect on the next re-scan.")
@@ -330,12 +346,15 @@ def main(argv=None):
     g.add_argument("--category", help="all active findings in this SAFE category (vulnerabilities/hardening/tampering/…)")
     g.add_argument("--all", action="store_true", help="all active findings on the package (default)")
     pa.add_argument("--governance", action="store_true", help="accept the package's governance block instead of findings")
+    pa.add_argument("--entry", action="append", metavar="KEY",
+                    help="with --governance: only the governance entry with this key (its kind, else its reason); repeatable")
     pa.add_argument("--statement", required=True, help="what risk is accepted (the acceptance statement)")
     pa.add_argument("--reason", required=True, help="why it's accepted (audit reason)")
     pa.add_argument("--author", required=True)
     pa.add_argument("--timestamp", default=None)
     pa.add_argument("--manifest", default=None, help="manifest id (required only for --governance)")
     pa.add_argument("--profile", default=None, help="profile path override (default: project's rl-profile.json)")
+    pa.add_argument("--base", default=None, help="the folder's profile choice the write starts from (minimum/baseline/hardened, portal, folder, or an absolute profile path)")
     pa.set_defaults(fn=cmd_accept)
 
     pd = subs.add_parser("downgrade", help="Disable a policy's blocker via profile overrides (SQ codes; needs re-scan)")
@@ -343,11 +362,14 @@ def main(argv=None):
     pd.add_argument("--code", action="append", metavar="SQ", help="SQ policy code(s); repeatable")
     pd.add_argument("--category", help="all SQ codes of this SAFE category on --purl")
     pd.add_argument("--purl", default=None, help="package (required with --category)")
+    pd.add_argument("--pattern", action="append", metavar="PURL",
+                    help="scope the override to this package URL (merged into an existing scope; a code-wide override stays code-wide); repeatable")
     pd.add_argument("--blocker", default="fail", choices=sorted(validator.OVERRIDE_BLOCKERS))
     pd.add_argument("--reason", required=True)
     pd.add_argument("--author", required=True)
     pd.add_argument("--timestamp", default=None)
     pd.add_argument("--profile", default=None)
+    pd.add_argument("--base", default=None, help="the folder's profile choice the write starts from (minimum/baseline/hardened, portal, folder, or an absolute profile path)")
     pd.set_defaults(fn=cmd_downgrade)
 
     a = p.parse_args(argv)

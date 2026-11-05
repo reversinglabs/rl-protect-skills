@@ -22,8 +22,10 @@ Usage:
 
 Options:
     --plan <path>          Remediation plan database (required).
-    --profile <path>       Scan profile to use; defaults to the plan's stored profile with the
-                           `acceptance` + `modeling` keys stripped (scan-safe). Pass a path to override.
+    --profile <path|tier>  Scan profile to use: a file or a built-in tier name; defaults to the
+                           project's own rl-profile.json. A profile file that sets any
+                           configuration.target field scans with no --target-* flags.
+    --no-profile           Scan with no --profile (the connection's Portal policy).
     --cache-dir <path>     Where to cache scan reports. Default: <project>/.rl-protect/cache/version-cache.
     --refresh              Ignore cached scans and re-scan everything.
     --rl-protect <path>    rl-protect executable (default: 'rl-protect' on PATH).
@@ -317,16 +319,17 @@ def _build_card(cand_plan: "dict | None", cand_ver: str, eco: str, name: str,
 
 
 class Scanner:
-    def __init__(self, rl_protect: str, recipe: dict, profile_path: "Path | None",
-                 cache_dir: Path, connection_id: "str | None", refresh: bool, log):
+    def __init__(self, rl_protect: str, recipe: dict, profile_path: "Path | str | None",
+                 cache_dir: Path, connection_id: "str | None", refresh: bool, log, portal: bool = False):
         self.rl = rl_protect
         self.check_deps = recipe.get("check_deps") or "release"
         self.depth = recipe.get("transitive_depth")
-        # Artifact-selection target from the plan's recipe. Every scan this class runs must use the
+        # Artifact target from the profile or the recipe. Every scan this class runs must use the
         # SAME target the plan was built under, or a candidate version's findings would describe a
         # different wheel than the installed baseline and the diff would be meaningless.
-        self.target = recipe.get("target") or None
-        self.target_flags = _PLAN.target_flags(self.target)
+        profile_target = _PLAN.profile_target(profile_path)
+        self.target = profile_target or recipe.get("target") or None
+        self.target_flags = [] if profile_target else _PLAN.target_flags(self.target)
         self.profile = profile_path
         self.cache = cache_dir
         self.connection_id = connection_id
@@ -334,9 +337,11 @@ class Scanner:
         self.refresh = refresh
         self.log = log
         self.cache.mkdir(parents=True, exist_ok=True)
-        self._profile_sig = ""
-        if profile_path and profile_path.exists():
-            self._profile_sig = hashlib.sha256(profile_path.read_bytes()).hexdigest()[:8]
+        self._profile_sig = "portal" if portal else ""
+        if profile_path and Path(profile_path).is_file():
+            self._profile_sig = hashlib.sha256(Path(profile_path).read_bytes()).hexdigest()[:8]
+        elif profile_path:
+            self._profile_sig = str(profile_path)
 
     def _key(self, eco: str, text: str) -> str:
         # Cache key is the manifest TEXT (+ recipe + profile) — NOT the role/round label — so
@@ -740,34 +745,18 @@ def _remove_one_version(args, packages, log) -> int:
     return 0
 
 
-def scan_safe_profile(project_dir: Path, cache_dir: Path) -> "Path | None":
-    """Read the project's on-disk rl-profile.json, strip the scan-rejected keys (keeping
-    `overrides`, which are scan-native), and write a scan-safe copy. Returns the temp profile
-    path, or None if the project has no custom profile.
+def project_profile(project_dir: Path) -> "Path | None":
+    """The project's on-disk rl-profile.json, or None if the project has no custom profile.
 
     The plan's *stored* profile is rl-protect's resolved-profile description (a {name, info,
     content} wrapper), not a scannable rl-profile — so we read the real profile from disk, using
     the same lookup order as the assessor/bridge."""
-    candidates = [layout.profile_file(project_dir), project_dir / "rl-profile.json"]
-    src = next((c for c in candidates if c.exists()), None)
-    if not src:
-        return None
     try:
-        raw = json.loads(src.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    wrapped = isinstance(raw.get("rl-profile"), dict)
-    inner = raw["rl-profile"] if wrapped else raw
-    pol = inner.get("configuration", {}).get("policy")
-    if isinstance(pol, dict):
-        # These are OUR keys; the rl-protect scanner rejects any unknown policy key (even when the
-        # value is empty), so strip them before a scan. `overrides` are scanner-native — keep them.
-        for k in ("acceptance", "modeling"):
-            pol.pop(k, None)
-    out = cache_dir / "scan-safe-profile.json"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(raw, indent=2), encoding="utf-8")
-    return out
+        (layout.version_cache_dir(project_dir) / "scan-safe-profile.json").unlink()
+    except OSError:  # no copy left by an older version
+        pass
+    candidates = [layout.profile_file(project_dir), project_dir / "rl-profile.json"]
+    return next((c for c in candidates if c.exists()), None)
 
 
 # ---------------------------------------------------------------------------
@@ -801,7 +790,8 @@ def _needs_upgrade(pkg: dict, include_not_affected: bool = False, max_priority=N
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--plan", required=True, type=Path)
-    ap.add_argument("--profile", default=None, type=Path)
+    ap.add_argument("--profile", default=None)
+    ap.add_argument("--no-profile", action="store_true", dest="no_profile")
     ap.add_argument("--cache-dir", default=None, dest="cache_dir", type=Path)
     ap.add_argument("--refresh", action="store_true")
     ap.add_argument("--rl-protect", default="rl-protect", dest="rl_protect")
@@ -858,12 +848,12 @@ def main() -> int:
         return _remove_one_version(args, packages, log)
 
     cache_dir = args.cache_dir or layout.version_cache_dir(project)
-    profile_path = args.profile or scan_safe_profile(project, cache_dir)
+    profile_path = None if args.no_profile else args.profile or project_profile(project)
     if profile_path:
-        log(f"Scan-safe profile: {profile_path}")
+        log(f"Scan profile: {profile_path}")
 
     scanner = Scanner(args.rl_protect, recipe, profile_path, cache_dir,
-                      args.connection_id, args.refresh, log)
+                      args.connection_id, args.refresh, log, portal=args.no_profile)
 
     if args.add:
         return _add_one_version(args, packages, recipe, scanner, log)

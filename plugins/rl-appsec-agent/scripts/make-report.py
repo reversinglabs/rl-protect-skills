@@ -136,15 +136,15 @@ code.purl-tip[data-tmiss]{text-decoration-color:var(--badge-warn-text);text-deco
 .pl-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:40;min-width:236px;padding:4px;
   background:var(--surface);border:1px solid var(--border);border-radius:9px;box-shadow:0 8px 24px rgba(0,0,0,.28)}
 .pl-menu-head{padding:7px 12px 5px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted)}
-.pl-step,.pl-vex,.pl-plan{display:flex;align-items:center;gap:9px;width:100%;font:inherit;font-size:13px;font-weight:500;
+.pl-step,.pl-vex,.pl-copy,.pl-plan{display:flex;align-items:center;gap:9px;width:100%;font:inherit;font-size:13px;font-weight:500;
   text-align:left;background:none;border:none;cursor:pointer;color:var(--text);padding:8px 12px;border-radius:6px}
-.pl-step:hover,.pl-vex:hover,.pl-plan:hover{background:var(--bg)}
-.pl-step .rl-ico,.pl-vex .rl-ico{width:15px;height:15px;flex:0 0 auto;opacity:.85}
+.pl-step:hover,.pl-vex:hover,.pl-copy:hover,.pl-plan:hover{background:var(--bg)}
+.pl-step .rl-ico,.pl-vex .rl-ico,.pl-copy .rl-ico{width:15px;height:15px;flex:0 0 auto;opacity:.85}
 .pl-emoji{width:15px;flex:0 0 auto;font-size:13px;text-align:center;line-height:1}
-/* divider before the non-AI "Download VEX" item at the bottom of the pipeline menu */
+/* divider before the non-AI download items at the bottom of the pipeline menu */
 .pl-sep{height:1px;background:var(--border);margin:5px 6px}
 /* the VEX download goes through the bridge (re-export -> serve), so it's bridge-only */
-body:not(.rl-online) .pl-vex,body:not(.rl-online) .pl-sep{display:none}
+body:not(.rl-online) .pl-vex,body:not(.rl-online) .pl-copy,body:not(.rl-online) .pl-sep{display:none}
 /* run-stage progress ribbon: a kebab step (re-assess / triage / remediate / explore) runs for
    minutes via the AI. This full-width row drops in UNDER the stage chips (order:99 + flex-basis:100%
    so it wraps to its own line) and shows live progress polled from /actions -- the standard `.rl-spin`
@@ -381,6 +381,10 @@ tr.sev-l td.sev-bar{background:var(--sev-l-bar)}
 .cve-id{font-weight:600;white-space:nowrap}
 .cve-id a{color:var(--link)}
 .cve-summary{color:var(--text);font-size:.85rem;line-height:1.45;min-width:240px}
+.cve-affects{color:var(--text-muted);font-size:.8rem;white-space:nowrap}
+.cve-affects code{font-family:'SFMono-Regular',Consolas,monospace;font-size:.95em;color:var(--text)}
+.cve-affects a{color:var(--link);text-decoration:none}
+.cve-affects a:hover{text-decoration:underline}
 .cve-table thead th:nth-child(2),.cve-table thead th:nth-child(3),.cve-table thead th:nth-child(4),.cve-table thead th:nth-child(5){width:1%;white-space:nowrap}
 .cve-table thead th:last-child{width:1%;white-space:nowrap}
 .cve-signals{width:1%;white-space:nowrap;vertical-align:middle}.cve-signals div{display:flex;flex-wrap:wrap;gap:3px;align-items:center}
@@ -398,6 +402,7 @@ tr.sev-l td.sev-bar{background:var(--sev-l-bar)}
 .callout-title{font-weight:700;margin-bottom:2px}
 .callout-gov    {border-color:var(--callout-gov-bdr);background:var(--callout-gov-bg)}
 .callout-gov.gov-accepted{border-color:var(--callout-pol-bdr);background:var(--callout-pol-bg)}
+.callout-gov.gov-warning{border-color:var(--callout-inv-bdr);background:var(--callout-inv-bg)}
 .callout-malware{border-color:var(--callout-mal-bdr);background:var(--callout-mal-bg)}
 .malware-resolved{opacity:.45;filter:grayscale(.4)}
 .malware-resolved .threat-name{text-decoration:line-through}
@@ -881,6 +886,8 @@ body:not(.rl-online) .reach-kapply{display:none}
 .dc-also a{color:var(--link);text-decoration:none}
 .dc-also a code{color:var(--link)}
 .dc-also a:hover{text-decoration:underline}
+.dc-scope{display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:4px;min-width:0}
+.dc-scope::before{content:"·";margin-left:1px;opacity:.4}
 /* an "{icon} {code/text}" cell -> vertically centre the emoji/SVG icon with the chip (the emoji's
    baseline nudge otherwise leaves it sitting low next to an inline-block code chip). */
 .rl-iconcell{display:inline-flex;align-items:center;gap:6px;min-width:0;vertical-align:middle}
@@ -951,6 +958,7 @@ button.cvd-site-more:hover{color:var(--link)}
 .cvd-status.resolved{background:var(--badge-pass-bg);color:var(--badge-pass-text)}
 .cvd-status.blocked{background:var(--badge-fail-bg);color:var(--badge-fail-text)}
 .cvd-status.accepted{background:var(--surface-alt);color:var(--text-muted);border:1px solid var(--border)}
+.cvd-status.deferred{background:var(--surface-alt);color:var(--text-muted);border:1px solid var(--border)}
 .cvd-bottom-text{flex:1;font-size:.84rem;color:var(--text);min-width:0}
 .cvd-advisory-btn{flex-shrink:0;padding:5px 13px;border-radius:6px;border:1px solid var(--border);background:var(--surface);color:var(--text-muted);font-size:.79rem;font-weight:600;cursor:pointer;font-family:inherit;text-decoration:none;display:inline-block;line-height:1.6}
 .cvd-advisory-btn:hover{border-color:var(--text-muted);color:var(--text)}
@@ -1406,6 +1414,7 @@ document.addEventListener('click',function(e){
     // Off-target: the purl has NO artifact= qualifier because nothing matched the scan target, so
     // this row sits exactly where the artifact row would have been and explains the gap.
     if(el.dataset.tmiss)html+=`<div class="override-tip-row"><span class="override-tip-key">artifact</span><span class="override-tip-val purl-tip-miss">${se(el.dataset.tmiss)} File-level findings (behaviors, hashes, malware) may not describe the file you install; CVEs are unaffected.</span></div>`;
+    if(el.dataset.scope)html+=`<div class="override-tip-row"><span class="override-tip-key">scope</span><span class="override-tip-val" style="font-family:monospace;font-size:.75rem">${se(el.dataset.scope)}</span></div>`;
     tip.innerHTML=html;tip.dataset.copy=purl;tip.classList.add('visible');anchor(el);
   }
   tip.addEventListener('mouseenter',cancelHide);
@@ -2059,7 +2068,7 @@ def _target_miss_note(pkg, target):
     return note
 
 
-def _purl_code(purl, target_miss=False):
+def _purl_code(purl, target_miss=False, scope=""):
     # Always render the hover tooltip + Copy affordance, even when the label already is the full purl
     # (nothing hidden) -- so every package card offers Copy, not just those with a ?artifact= / %xx.
     #
@@ -2069,7 +2078,8 @@ def _purl_code(purl, target_miss=False):
     # not a competing pill) and the tooltip explains it where the artifact row would otherwise be.
     label = short_purl(purl)
     miss = f' data-tmiss="{_esc(target_miss)}"' if target_miss else ""
-    return f'<code class="purl-tip" data-purl="{_esc(purl)}"{miss}>{_esc(label)}</code>'
+    scope_attr = f' data-scope="{_esc(scope)}"' if scope else ""
+    return f'<code class="purl-tip" data-purl="{_esc(purl)}"{miss}{scope_attr}>{_esc(label)}</code>'
 
 
 def _a(href, text):
@@ -2882,6 +2892,7 @@ _BRIDGE_JS = """
   }
   function setVision(v){ document.body.classList.toggle('rl-vision',!!v); }
   function probe(){
+    if(window.RL_REPORT_SNAPSHOT){ setOnline(false); return; }
     var c=new AbortController(), t=setTimeout(function(){c.abort();},800);
     fetch(BASE+'/ping',{signal:c.signal,cache:'no-store'})
       .then(function(r){return r.ok?r.json():Promise.reject();})
@@ -2944,7 +2955,7 @@ _BRIDGE_JS = """
     else if(k==='version')    spec=d.unexplored
       ? [['find-versions','Find upgrade versions',I.swap],ASK]   // explorer not run for this package yet
       : [['upgrade','Upgrade to selected version',I.fix],ASK];
-    else if(k==='governance') spec=[ACC,ASK];
+    else if(k==='governance') spec=d.gate==='warning'?[ASK]:[ACC,ASK];
     else if(k==='malware')    spec=[TRI,FIX,ASK];
     else if(k==='policy'||k==='safe'){
       // Downgrade = stop this code/category failing the gate (scanner override {enabled:false},
@@ -4926,12 +4937,28 @@ _BRIDGE_JS = """
       })
       .catch(function(e){ toast('Could not export VEX: '+e,'err'); });
   }
+  function downloadCopy(){
+    if(!online){ toast('Start the bridge to download the report','err'); return; }
+    fetch(BASE+'/report-copy',{headers:window.RL_HDR(false)})
+      .then(function(r){ if(r.ok) return r.blob().then(function(blob){ return {blob:blob,disposition:r.headers.get('Content-Disposition')||''}; });
+        return r.json().then(function(j){ throw (j&&j.error)||'download failed'; }); })
+      .then(function(copy){
+        var named=/filename="([^"]+)"/.exec(copy.disposition);
+        var url=URL.createObjectURL(copy.blob);
+        var a=document.createElement('a'); a.href=url; a.download=named?named[1]:'sscs-report.html';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function(){URL.revokeObjectURL(url);},1000);
+      })
+      .catch(function(e){ toast('Could not save a copy: '+e,'err'); });
+  }
   document.addEventListener('click',function(e){
     if(e.target.closest('#pl-run-stop')){ e.preventDefault(); plSendStop(); return; }
     var k=e.target.closest('.pl-kebab');
     if(k){ e.preventDefault(); var m=k.parentNode.querySelector('.pl-menu'); var willOpen=m.hidden; plClose(); m.hidden=!willOpen; return; }
     var v=e.target.closest('.pl-vex');
     if(v){ e.preventDefault(); plClose(); downloadVex(); return; }
+    var sc=e.target.closest('.pl-copy');
+    if(sc){ e.preventDefault(); plClose(); downloadCopy(); return; }
     var pp=e.target.closest('.pl-plan');
     if(pp){ e.preventDefault(); plClose(); if(window.rlPlanFromTable) window.rlPlanFromTable(false); return; }
     var s=e.target.closest('.pl-step');
@@ -5318,6 +5345,15 @@ _PROFILE_CSS = """
   color:var(--text-muted);padding:9px 12px;border-bottom:2px solid transparent;margin-bottom:-1px;}
 .pf-tab:hover{color:var(--text);}
 .pf-tab.active{color:var(--link);border-bottom-color:var(--link);}
+.pf-tabs.pf-tabs-fit{flex-wrap:nowrap;overflow:hidden;}
+.pf-tabs.pf-tabs-fit .pf-tab{flex:0 0 auto;white-space:nowrap;}
+.pf-tab.pf-tab-more{margin-left:auto;display:inline-flex;align-items:center;gap:3px;}
+.pf-tab.pf-tab-more .rl-ico{transform:rotate(90deg);}
+.pf-field.pf-var{gap:10px;}
+.pf-field.pf-var .pf-cin{flex:1 1 auto;width:auto;min-width:0;font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:600;}
+.pf-field.pf-var .pf-del{flex:0 0 auto;}
+.pf-secbody .pf-addbtn{margin-top:10px;}
+.pf-secbody .pf-field .pf-csel,.pf-secbody .pf-field .pf-num{box-sizing:border-box;width:140px;height:30px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px;font-weight:700;text-align:left;text-transform:none;color:var(--text);background:var(--bg);}
 .pf-body{flex:1;overflow-y:auto;padding:18px;}
 .pf-cin{width:100%;box-sizing:border-box;border:1px solid transparent;background:transparent;
   font:inherit;font-size:13px;color:var(--text);padding:4px 6px;border-radius:5px;}
@@ -5458,7 +5494,11 @@ _PROFILE_JS = """
   function deletePath(o,p){ var s=p.split('.'); for(var i=0;i<s.length-1;i++){ if(o[s[i]]==null)return; o=o[s[i]]; } delete o[s[s.length-1]]; }
   function nowISO(){ try{ return new Date().toISOString(); }catch(e){ return ''; } }
   var CATS=['secrets','licenses','vulnerabilities','hardening','tampering','malware','governance'];
-  var back=null, prof=null, accRows=[], ovRows=[], activeTab='assess', mode='edit', isNew=false, profPath='';
+  var GOV_KINDS=['allow','block','private'], AI_PATH='configuration.policy.ai_code_intent';
+  var origGateSig='', tabsObserver=null, moreMenu=null;
+  var TARGET_PATH='configuration.target', ENV_PATH='configuration.environment', envRows=[], lastTarget=null, origPlatSig='';
+  var TARGET_LABELS={linux:'Linux',macos:'macOS',windows:'Windows',cp:'CPython',pp:'PyPy',jy:'Jython',ip:'IronPython',py:'Generic Python'};
+  var back=null, prof=null, accRows=[], ovRows=[], activeTab='target', mode='edit', isNew=false, profPath='';
   var origOvSig='';  // overrides signature as loaded -> diffed on save to decide if a re-scan is needed
   var origModel='';  // threat model as loaded -> diffed on save to decide if a re-triage is needed
   var origAssessSig='';  // disabled-category signature as loaded -> diffed on save (a disabled category
@@ -5470,11 +5510,25 @@ _PROFILE_JS = """
   // Normalised signature of the policy overrides (the disabled-policy entries). Order-independent
   // so a save only counts as an "overrides change" (needs re-scan) when a rule's disable actually differs.
   function ovSig(o){ o=o||{}; return Object.keys(o).sort().map(function(k){ var e=o[k]||{};
-    return k+':'+(e.enabled===false?0:1)+':'+(e.blocker||'')+':'+((e.apply_to||[]).join(',')); }).join('|'); }
+    return k+':'+(e.enabled===false?0:1)+':'+(e.blocker||'')+':'+((e.apply_to||[]).join(','))+':'+(e.patterns?e.patterns.join(','):'*'); }).join('|'); }
   // Order-independent signature of which assessment categories are turned OFF (assessments.<cat>.ignored).
   function assessSig(a){ a=a||{}; return Object.keys(a).filter(function(k){ return a[k]&&a[k].ignored; }).sort().join(','); }
+  function gateSig(p){ p=p||{}; var gov=(p.governance||{}).community||{}, list=Array.isArray(gov.private)?gov.private:[];
+    return (p.ai_code_intent===true?'1':'0')+'|'+list.map(function(r){ return ((r&&r.pattern)||'').trim(); }).filter(Boolean).sort().join(','); }
+  function filledKeys(o){ o=(o&&typeof o==='object'&&!Array.isArray(o))?o:{}; return Object.keys(o).filter(function(k){ return o[k]!=null&&String(o[k]).trim()!==''; }).sort(); }
+  function platSig(c){ c=c||{}; var t=c.target||{}, e=c.environment||{};
+    return filledKeys(t).map(function(k){ return k+'='+t[k]; }).join(',')+'|'+filledKeys(e).map(function(k){ return k+'='+e[k]; }).join(','); }
   var chatTid='', chatPoll=null, chatMsgs=[], chatSig='', chatApplied={}, chatPrimed=false;
-  function close(){ chatStopPoll(); if(back){back.remove();back=null;prof=null;accRows=[];ovRows=[];chatMsgs=[];chatTid='';} }
+  var APP_PROFILE=false, appProfileWaits={}, appProfileSeq=0;
+  window.addEventListener('message',function(e){ var d=e&&e.data;
+    if(window.parent===window||!d||e.source!==window.parent)return;
+    if(d.type==='spectra-profile-channel'){ APP_PROFILE=true; return; }
+    if(d.type!=='spectra-profile-loaded'&&d.type!=='spectra-profile-saved')return;
+    var fin=appProfileWaits[d.token]; if(!fin)return; delete appProfileWaits[d.token]; fin(d); });
+  function appProfile(type,profile){ return new Promise(function(resolve){ var token='pf'+(++appProfileSeq);
+    appProfileWaits[token]=resolve;
+    try{ window.parent.postMessage({type:type,token:token,profile:profile||null},'*'); }catch(e){ delete appProfileWaits[token]; resolve({ok:false}); } }); }
+  function close(){ chatStopPoll(); if(back){ if(tabsObserver){tabsObserver.disconnect();tabsObserver=null;} back.remove();back=null;moreMenu=null;prof=null;accRows=[];ovRows=[];chatMsgs=[];chatTid='';} }
   function cellIn(path,val,ph){ return '<input class="pf-cin" data-path="'+path+'" value="'+esc(val)+'" placeholder="'+esc(ph||'')+'">'; }
   function del(act,attrs){ return '<button class="pf-del" data-act="'+act+'" '+attrs+' title="Remove">'+window.RL_ICO.trash+'</button>'; }
 
@@ -5518,7 +5572,28 @@ _PROFILE_JS = """
       +'<div class="pf-sechd"><div class="pf-secname">'+esc(c.label)+'<span>'+esc(c.desc)+'</span></div>'
       +'<label class="pf-switch" title="'+(ign?'Ignored \\u2014 click to enable':'Enabled \\u2014 click to ignore')+'"><input type="checkbox" class="pf-igntog" data-base="'+base+'"'+(ign?'':' checked')+'><span class="pf-slider"></span></label></div>'
       +body+'</div>'; }
-  function renderAssess(){ return '<div class="pf-note">Per-category scan policy. Toggle a category off to ignore it entirely, or set the severity each detection type contributes \\u2014 leave it on Default to inherit the built-in scanner level.</div><div class="pf-secs">'+ASSESS.map(assessSec).join('')+'</div>'; }
+  function aiTitle(on){ return on?'On \\u2014 click to turn off':'Off \\u2014 click to turn on'; }
+  function aiSec(){ var on=getPath(prof,AI_PATH)===true;
+    return '<div class="pf-sec'+(on?'':' pf-secoff')+'"><div class="pf-sechd"><div class="pf-secname">AI code review<span>Leverage AI to flag malicious packages.</span></div>'
+      +'<label class="pf-switch" title="'+aiTitle(on)+'"><input type="checkbox" data-path="'+AI_PATH+'"'+(on?' checked':'')+'><span class="pf-slider"></span></label></div></div>'; }
+  function targetLabel(v){ var s=String(v), i=s.indexOf(':'), b=i<0?s:s.slice(0,i); return (TARGET_LABELS[b]||b)+(i<0?'':' '+s.slice(i+1)); }
+  function targetValue(key){ var t=getPath(prof,TARGET_PATH)||lastTarget||{}, v=t[key]; return v==null?'':String(v); }
+  function targetSel(key,dis){ var cur=targetValue(key), list=((window.RL_TARGET_CHOICES||{})[key]||[]).slice();
+    if(cur&&list.indexOf(cur)<0) list.unshift(cur);
+    var o=(cur?'':'<option value="" selected></option>')+list.map(function(s){ return '<option value="'+esc(s)+'"'+(s===cur?' selected':'')+'>'+esc(targetLabel(s))+'</option>'; }).join('');
+    return '<select class="pf-csel" data-path="'+TARGET_PATH+'.'+key+'"'+(dis?' disabled':'')+'>'+o+'</select>'; }
+  function targetIn(key,dis){ return '<input type="text" class="pf-num" data-path="'+TARGET_PATH+'.'+key+'" value="'+esc(targetValue(key))+'"'+(dis?' disabled':'')+'>'; }
+  function targetField(label,hint,control){ return '<div class="pf-field"><div class="pf-flabel">'+label+(hint?'<span>'+hint+'</span>':'')+'</div>'+control+'</div>'; }
+  function targetTitle(on){ return on?'Set \\u2014 click to clear':'Not set \\u2014 click to set'; }
+  function platformSec(){ var on=getPath(prof,TARGET_PATH)!=null, dis=!on;
+    return '<div class="pf-sec'+(on?'':' pf-secoff')+'"><div class="pf-sechd"><div class="pf-secname">Python platform<span>Which build of each Python package is assessed.</span></div>'
+      +'<label class="pf-switch" title="'+targetTitle(on)+'"><input type="checkbox" class="pf-igntog" data-base="'+TARGET_PATH+'"'+(on?' checked':'')+'><span class="pf-slider"></span></label></div>'
+      +'<div class="pf-secbody">'+targetField('Python version','',targetIn('python',dis))+targetField('System','',targetSel('os',dis))+targetField('Architecture','',targetSel('arch',dis))
+      +targetField('C library','Linux only',targetSel('libc',dis))+targetField('Runtime','',targetSel('implementation',dis))+targetField('ABI','optional',targetIn('abi',dis))+'</div></div>'; }
+  function envSec(){ var rows=envRows.map(function(r,i){ return '<div class="pf-field pf-var"><input class="pf-cin pf-idin" data-env-i="'+i+'" data-env-field="name" value="'+esc(r.name)+'" placeholder="NAME"><input type="text" class="pf-num" data-env-i="'+i+'" data-env-field="value" value="'+esc(r.value)+'" placeholder="value">'+del('env-rm','data-i="'+i+'"')+'</div>'; }).join('');
+    return '<div class="pf-sec"><div class="pf-sechd"><div class="pf-secname">Manifest variables<span>Values for the variables your manifests reference.</span></div></div><div class="pf-secbody">'+rows+addBtn('env-add','+ Add variable')+'</div></div>'; }
+  function renderPlatform(){ return '<div class="pf-secs">'+platformSec()+envSec()+'</div>'; }
+  function renderAssess(){ return '<div class="pf-note">Per-category scan policy. Toggle a category off to ignore it entirely, or set the severity each detection type contributes \\u2014 leave it on Default to inherit the built-in scanner level.</div><div class="pf-secs">'+ASSESS.map(assessSec).join('')+aiSec()+'</div>'; }
 
   function renderFreshness(){
     var cb='configuration.policy.governance.community.';
@@ -5544,10 +5619,10 @@ _PROFILE_JS = """
     return '<select class="pf-sev" data-ov-i="'+i+'" data-ov-field="blocker" data-sev="'+esc(v)+'"'+(dis?' disabled':'')+'>'+o+'</select>'; }
 
   function renderGov(kind){
-    var base='configuration.policy.governance.community.'+kind, list=getPath(prof,base)||[];
+    var base='configuration.policy.governance.community.'+kind, list=getPath(prof,base)||[], ph=kind==='private'?'pkg:npm/@acme/*':'pkg:pypi/name@*';
     var rows=list.map(function(r,i){ var b=base+'.'+i+'.', a=r.audit||{};
       return '<tr class="pf-arow"><td class="pf-togc"><span class="pf-chev">'+window.RL_ICO.chev+'</span></td>'
-        +'<td>'+cellIn(b+'pattern',r.pattern,'pkg:pypi/name@*')+'</td>'
+        +'<td>'+cellIn(b+'pattern',r.pattern,ph)+'</td>'
         +'<td>'+cellIn(b+'audit.reason',a.reason,'why this rule exists')+'</td>'
         +'<td class="pf-act">'+del('gov-rm','data-list="'+kind+'" data-i="'+i+'"')+'</td></tr>'
         +'<tr class="pf-det" hidden><td></td><td colspan="3"><div class="pf-detform">'
@@ -5560,6 +5635,7 @@ _PROFILE_JS = """
   }
   function renderAllow(){ return renderGov('allow'); }
   function renderBlock(){ return renderGov('block'); }
+  function renderPrivate(){ return renderGov('private'); }
   function renderAccept(){
     var rows=accRows.map(function(r,i){
       var opts=CATS.map(function(c){return '<option'+(c===r.cat?' selected':'')+'>'+c+'</option>';}).join('');
@@ -5585,6 +5661,7 @@ _PROFILE_JS = """
         +'<td class="pf-ctr"><label class="pf-switch" title="'+(r.enabled?'Enabled \\u2014 click to disable':'Disabled \\u2014 click to enable')+'"><input type="checkbox" data-ov-i="'+i+'" data-ov-field="enabled"'+(r.enabled?' checked':'')+'><span class="pf-slider"></span></label></td>'
         +'<td class="pf-act">'+del('ov-rm','data-i="'+i+'"')+'</td></tr>'
         +'<tr class="pf-det" hidden><td></td><td colspan="5"><div class="pf-detform">'
+          +'<label class="pf-dl">Only for packages<textarea class="pf-cin pf-cta" rows="1" data-ov-i="'+i+'" data-ov-field="patterns" placeholder="all packages">'+esc((r.patterns||[]).join('\\n'))+'</textarea></label>'
           +'<label class="pf-dl">Author'+ovIn(i,'author',r.author,'who added it')+'</label>'
           +whenRow(r.timestamp)
         +'</div></td></tr>';
@@ -5615,20 +5692,71 @@ _PROFILE_JS = """
       +'<div class="pf-tmcards">'+cards+'</div>'
       +'<textarea class="pf-cin pf-cta pf-tmta" data-path="configuration.policy.modeling" rows="8" placeholder="No threat model. Pick a preset above, or describe your deployment, trust boundaries (which inputs are attacker-controlled), and priorities.">'+esc(cur)+'</textarea>'
       +'<div class="pf-tmfoot">'+addBtn('tm-clear','Clear threat model','')+'</div>'; }
-  var TABS=[['assess','Assessment',renderAssess],['fresh','Governance',renderFreshness],['model','Threat model',renderModel],['allow','Allow list',renderAllow],['block','Block list',renderBlock],['accept','Acceptance',renderAccept],['over','Overrides',renderOverrides]];
+  var TABS=[['target','Platform',renderPlatform],['assess','Assessment',renderAssess],['fresh','Governance',renderFreshness],['model','Threat model',renderModel],['allow','Allow list',renderAllow],['block','Block list',renderBlock],['private','Private list',renderPrivate],['accept','Acceptance',renderAccept],['over','Overrides',renderOverrides]];
   function tabsHTML(){ return TABS.map(function(t){return '<button type="button" class="pf-tab'+(t[0]===activeTab?' active':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>';}).join(''); }
   function activeHTML(){ for(var i=0;i<TABS.length;i++){ if(TABS[i][0]===activeTab) return TABS[i][2](); } return ''; }
   function autosize(t){ t.style.height='auto'; t.style.height=(t.scrollHeight)+'px'; }
   function autosizeAll(){ if(back) Array.prototype.forEach.call(back.querySelectorAll('.pf-cta'),autosize); }
-  function rerender(){ if(!back||mode!=='edit')return; back.querySelector('.pf-tabs').innerHTML=tabsHTML(); var bd=back.querySelector('.pf-body'); bd.innerHTML=activeHTML(); bd.scrollTop=0; autosizeAll(); }
+  function fitCount(widths,avail,more){ var total=widths.reduce(function(s,w){ return s+w; },0), used=0, n=0;
+    if(total<=avail) return widths.length;
+    while(n<widths.length&&used+widths[n]+more<=avail){ used+=widths[n]; n++; }
+    return n; }
+  function tabFit(o){ var n=fitCount(o.widths,o.avail,o.moreWidth);
+    if(n<o.widths.length&&o.active>=n) n=fitCount(o.widths,o.avail,Math.max(o.moreWidth,o.activeWidth));
+    return {visible:n,moreActive:n<o.widths.length&&o.active>=n}; }
+  function moreTab(label){ var b=document.createElement('button'); b.type='button'; b.className='pf-tab pf-tab-more';
+    b.setAttribute('aria-haspopup','menu'); b.setAttribute('aria-expanded','false'); b.innerHTML=esc(label)+window.RL_ICO.chev; return b; }
+  function fitTabs(){ var bar=back&&back.querySelector('.pf-tabs'); if(!bar)return; closeMoreMenu();
+    var stale=bar.querySelector('.pf-tab-more'); if(stale)stale.remove();
+    var tabs=Array.prototype.slice.call(bar.querySelectorAll('.pf-tab')), at=-1;
+    tabs.forEach(function(t,i){ t.hidden=false; if(t.getAttribute('data-tab')===activeTab)at=i; });
+    var cs=getComputedStyle(bar), gap=parseFloat(cs.columnGap)||0, avail=bar.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight);
+    var widths=tabs.map(function(t){ return t.offsetWidth+gap; });
+    if(fitCount(widths,avail,0)===tabs.length)return;
+    var more=bar.appendChild(moreTab(at>=0?tabs[at].textContent:'More')), activeWidth=more.offsetWidth+gap;
+    more.innerHTML='More'+window.RL_ICO.chev;
+    var fit=tabFit({widths:widths,avail:avail,moreWidth:more.offsetWidth+gap,activeWidth:activeWidth,active:at});
+    if(fit.moreActive){ more.innerHTML=esc(tabs[at].textContent)+window.RL_ICO.chev; more.classList.add('active'); }
+    tabs.forEach(function(t,i){ t.hidden=i>=fit.visible; }); }
+  function observeTabs(){ if(tabsObserver){ tabsObserver.disconnect(); tabsObserver=null; }
+    var bar=back&&back.querySelector('.pf-tabs'); if(!bar||typeof ResizeObserver==='undefined')return;
+    tabsObserver=new ResizeObserver(function(){ fitTabs(); }); tabsObserver.observe(bar); }
+  function closeMoreMenu(){ if(moreMenu){ moreMenu.remove(); moreMenu=null; }
+    var mb=back&&back.querySelector('.pf-tab-more'); if(mb)mb.setAttribute('aria-expanded','false'); }
+  function openMoreMenu(btn){ closeMoreMenu();
+    var hidden=Array.prototype.filter.call(back.querySelectorAll('.pf-tabs .pf-tab[data-tab]'),function(t){ return t.hidden; });
+    moreMenu=document.createElement('div'); moreMenu.className='rl-menu'; moreMenu.setAttribute('role','menu');
+    moreMenu.innerHTML=hidden.map(function(t){ var id=t.getAttribute('data-tab'), on=id===activeTab;
+      return '<button type="button" class="rl-menu-item" role="menuitemradio" aria-checked="'+on+'" data-tab="'+id+'"><span class="rl-menu-ic">'+(on?window.RL_ICO.check:'')+'</span>'+esc(t.textContent)+'</button>'; }).join('');
+    back.appendChild(moreMenu); btn.setAttribute('aria-expanded','true');
+    var r=btn.getBoundingClientRect();
+    moreMenu.style.top=(r.bottom+4)+'px'; moreMenu.style.left=Math.max(8,r.right-moreMenu.offsetWidth)+'px';
+    var first=moreMenu.querySelector('[aria-checked="true"]')||moreMenu.querySelector('.rl-menu-item'); if(first)first.focus(); }
+  function stepFocus(list,cur,dir){ list=Array.prototype.slice.call(list); var next=list[list.indexOf(cur)+dir]; if(next)next.focus(); }
+  function tabKey(e){ var t=e.target;
+    if(moreMenu&&t.closest('.rl-menu')){
+      if(e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); closeMoreMenu(); var mb=back.querySelector('.pf-tab-more'); if(mb)mb.focus(); }
+      else if(e.key==='ArrowDown'||e.key==='ArrowUp'){ e.preventDefault(); stepFocus(moreMenu.querySelectorAll('.rl-menu-item'),t,e.key==='ArrowDown'?1:-1); }
+      return; }
+    if(t.classList.contains('pf-tab')&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){ e.preventDefault();
+      stepFocus(Array.prototype.filter.call(back.querySelectorAll('.pf-tabs .pf-tab'),function(b){ return !b.hidden; }),t,e.key==='ArrowRight'?1:-1); } }
+  function rerender(){ if(!back||mode!=='edit')return; back.querySelector('.pf-tabs').innerHTML=tabsHTML(); fitTabs(); var bd=back.querySelector('.pf-body'); bd.innerHTML=activeHTML(); bd.scrollTop=0; autosizeAll(); }
   function openLastRow(){ if(!back)return; var rs=back.querySelectorAll('.pf-body tbody tr.pf-arow'), rw=rs[rs.length-1]; if(!rw)return;
-    var det=rw.nextElementSibling; if(det&&det.classList.contains('pf-det')){ det.hidden=false; rw.classList.add('open'); }
+    var det=rw.nextElementSibling; if(det&&det.classList.contains('pf-det')){ det.hidden=false; rw.classList.add('open'); Array.prototype.forEach.call(det.querySelectorAll('.pf-cta'),autosize); }
     var inp=rw.querySelector('input,textarea,select'); if(inp){ inp.focus(); inp.scrollIntoView({block:'nearest'}); } }
   function flattenAcc(){ accRows=[]; var acc=getPath(prof,'configuration.policy.acceptance')||{}; CATS.forEach(function(c){ (acc[c]||[]).forEach(function(st){ accRows.push({cat:c,enabled:st.enabled!==false,statement:st.statement||'',author:(st.audit||{}).author||'',reason:(st.audit||{}).reason||'',timestamp:(st.audit||{}).timestamp||''}); }); }); }
   function groupAcc(){ var out={}; accRows.forEach(function(r){ if(!(r.statement||'').trim())return; (out[r.cat]=out[r.cat]||[]).push({enabled:r.enabled!==false,statement:r.statement,audit:{author:r.author||'profile-editor',timestamp:r.timestamp||nowISO(),reason:r.reason||r.statement}}); }); setPath(prof,'configuration.policy.acceptance',out); }
-  function flattenOv(){ ovRows=[]; var ov=getPath(prof,'configuration.policy.overrides')||{}; Object.keys(ov).forEach(function(id){ var o=ov[id]||{}, a=o.audit||{}; ovRows.push({id:id,blocker:o.blocker||'fail',enabled:o.enabled!==false,reason:a.reason||'',author:a.author||'',timestamp:a.timestamp||'',apply_to:o.apply_to||['any']}); }); }
-  function groupOv(){ var out={}; ovRows.forEach(function(r){ var id=(r.id||'').trim(); if(!id)return; out[id]={enabled:r.enabled!==false,blocker:r.blocker||'fail',apply_to:r.apply_to||['any'],audit:{author:r.author||'profile-editor',timestamp:r.timestamp||nowISO(),reason:r.reason||''}}; }); setPath(prof,'configuration.policy.overrides',out); }
-  function cleanupGov(){ ['allow','block'].forEach(function(kind){ var base='configuration.policy.governance.community.'+kind; setPath(prof,base,(getPath(prof,base)||[]).filter(function(r){return (r.pattern||'').trim();})); }); }
+  function flattenOv(){ ovRows=[]; var ov=getPath(prof,'configuration.policy.overrides')||{}; Object.keys(ov).forEach(function(id){ var o=ov[id]||{}, a=o.audit||{}; ovRows.push({id:id,blocker:o.blocker||'fail',enabled:o.enabled!==false,reason:a.reason||'',author:a.author||'',timestamp:a.timestamp||'',apply_to:o.apply_to||['any'],patterns:Array.isArray(o.patterns)?o.patterns.slice():null}); }); }
+  function groupOv(){ var out={}; ovRows.forEach(function(r){ var id=(r.id||'').trim(); if(!id)return; out[id]={enabled:r.enabled!==false,blocker:r.blocker||'fail',apply_to:r.apply_to||['any'],audit:{author:r.author||'profile-editor',timestamp:r.timestamp||nowISO(),reason:r.reason||''}}; if(r.patterns)out[id].patterns=r.patterns; }); setPath(prof,'configuration.policy.overrides',out); }
+  function cleanupGov(){ GOV_KINDS.forEach(function(kind){ var base='configuration.policy.governance.community.'+kind, list=getPath(prof,base); if(list==null&&kind==='private')return; setPath(prof,base,(list||[]).filter(function(r){return (r.pattern||'').trim();})); }); }
+  function patternLines(text){ var out=String(text||'').split(/\\r?\\n/).map(function(s){ return s.trim(); }).filter(Boolean); return out.length?out:null; }
+  function ovValue(el){ if(el.type==='checkbox') return el.checked; if(el.getAttribute('data-ov-field')==='patterns') return patternLines(el.value); return el.value; }
+  function flattenEnv(){ var e=getPath(prof,ENV_PATH); e=(e&&typeof e==='object'&&!Array.isArray(e))?e:{}; lastTarget=null;
+    envRows=Object.keys(e).map(function(k){ return {name:k,value:e[k]==null?'':String(e[k]),raw:e[k]}; }); }
+  function groupEnv(){ var out={}, n=0; envRows.forEach(function(r){ var k=(r.name||'').trim(); if(!k)return; out[k]=(r.raw!=null&&String(r.raw)===r.value)?r.raw:r.value; n++; });
+    if(n) setPath(prof,ENV_PATH,out); else deletePath(prof,ENV_PATH); }
+  function cleanupTarget(){ var t=getPath(prof,TARGET_PATH); if(t==null)return; if(typeof t!=='object'||Array.isArray(t)){ deletePath(prof,TARGET_PATH); return; }
+    Object.keys(t).forEach(function(k){ if(t[k]==null||String(t[k]).trim()==='') delete t[k]; }); if(!Object.keys(t).length) deletePath(prof,TARGET_PATH); }
   function cleanupAssess(){ var a=getPath(prof,'configuration.policy.assessments')||{};
     ['vulnerabilities','malware'].forEach(function(c){ var o=a[c]; if(o&&o.detections&&!Object.keys(o.detections).length) delete o.detections; });
     if(a.malware&&a.malware.dependency&&!Object.keys(a.malware.dependency).length) delete a.malware.dependency; }
@@ -5641,7 +5769,7 @@ _PROFILE_JS = """
       var k=id.toUpperCase(); if(seen[k]) errs.push({tab:'over',msg:'Duplicate override for '+id+'.'}); seen[k]=true;
       if(!reason) errs.push({tab:'over',msg:'Override '+id+' needs a reason.'});
       if(!author) errs.push({tab:'over',msg:'Override '+id+' needs an author.'}); });
-    ['allow','block'].forEach(function(kind){
+    GOV_KINDS.forEach(function(kind){
       (getPath(prof,'configuration.policy.governance.community.'+kind)||[]).forEach(function(r){ var a=r.audit||{}, pat=(r.pattern||'').trim(), author=(a.author||'').trim();
         if(!pat&&!author&&!((a.reason||'').trim()))return;
         if(!pat){ errs.push({tab:kind,msg:'A '+kind+' rule is missing its package pattern.'}); return; }
@@ -5654,16 +5782,21 @@ _PROFILE_JS = """
     return errs; }
   function save(){ var errs=validate();
     if(errs.length){ if(activeTab!==errs[0].tab){ activeTab=errs[0].tab; rerender(); } toast('Not saved: '+errs[0].msg,false); return; }
-    cleanupGov(); cleanupAssess(); groupAcc(); groupOv();
+    cleanupGov(); cleanupAssess(); cleanupTarget(); groupEnv(); groupAcc(); groupOv();
     // Did this save change scanner overrides OR disable/enable an assessment category? -> reapply
     // carries a re-scan (both change what the scanner emits). Did it change the threat model? ->
     // reapply carries a re-triage (re-run triage judgment, no scanner).
     var ovChanged=ovSig(getPath(prof,'configuration.policy.overrides'))!==origOvSig;
     var assessChanged=assessSig(getPath(prof,'configuration.policy.assessments'))!==origAssessSig;
+    var gateChanged=gateSig(getPath(prof,'configuration.policy'))!==origGateSig;
+    var platChanged=platSig(getPath(prof,'configuration'))!==origPlatSig;
     var mdlChanged=(getPath(prof,'configuration.policy.modeling')||'').trim()!==(origModel||'').trim();
-    fetch(BASE+'/profile',{method:'POST',headers:window.RL_HDR(true),body:JSON.stringify({profile:prof,path:profPath||undefined})})
-      .then(function(r){ return r.ok?r.json():r.json().then(function(j){throw j;}); })
+    (APP_PROFILE
+      ? appProfile('rl-report-profile-save',prof).then(function(d){ if(d.cancelled)return null; if(!d.ok)throw d; return d; })
+      : fetch(BASE+'/profile',{method:'POST',headers:window.RL_HDR(true),body:JSON.stringify({profile:prof,path:profPath||undefined})})
+        .then(function(r){ return r.ok?r.json():r.json().then(function(j){throw j;}); }))
       .then(function(resp){
+        if(!resp)return;
         // The POST response carries the authoritative path the file was written to; adopt it so the
         // staged Reapply's note (below) always names the profile for the queue-draining worker.
         if(resp&&resp.path) profPath=resp.path;
@@ -5671,10 +5804,12 @@ _PROFILE_JS = """
         // other staged work and rides the single Execute-plan pass.
         origOvSig=ovSig(getPath(prof,'configuration.policy.overrides'));  // saved state is the new baseline
         origAssessSig=assessSig(getPath(prof,'configuration.policy.assessments'));
+        origGateSig=gateSig(getPath(prof,'configuration.policy'));
+        origPlatSig=platSig(getPath(prof,'configuration'));
         origModel=getPath(prof,'configuration.policy.modeling')||'';
         // A preset, an overrides change, or turning an assessment category off/on all change the
         // scanner's output -> force the Reapply's re-scan so the plan is re-derived under the new profile.
-        if(window.rlStageReapply){ window.rlStageReapply(ovChanged||assessChanged||presetPicked, profPath||'', mdlChanged); }
+        if(window.rlStageReapply){ window.rlStageReapply(ovChanged||assessChanged||gateChanged||platChanged||presetPicked, profPath||'', mdlChanged); }
         else { toast('Profile saved \\u2713',true); }
         close();
       })
@@ -5693,11 +5828,13 @@ _PROFILE_JS = """
   function usePreset(id){
     var sel=null; for(var i=0;i<PRESETS.length;i++){ if(PRESETS[i].id===id){ sel=PRESETS[i]; break; } }
     if(!sel)return;
-    prof=JSON.parse(JSON.stringify(sel.profile)); presetPicked=true; flattenAcc(); flattenOv();
+    prof=JSON.parse(JSON.stringify(sel.profile)); presetPicked=true; flattenAcc(); flattenOv(); flattenEnv();
     // A brand-new preset profile has no prior baseline; its overrides/model become the new baseline.
     origOvSig=ovSig(getPath(prof,'configuration.policy.overrides')); origModel=getPath(prof,'configuration.policy.modeling')||'';
     origAssessSig=assessSig(getPath(prof,'configuration.policy.assessments'));
-    mode='edit'; activeTab='assess'; paintModal();
+    origGateSig=gateSig(getPath(prof,'configuration.policy'));
+    origPlatSig=platSig(getPath(prof,'configuration'));
+    mode='edit'; activeTab='target'; paintModal();
     toast('Started from '+sel.name+' \\u2014 review, then Create profile',true);
   }
   function paintModal(){ if(!back)return;
@@ -5734,9 +5871,10 @@ _PROFILE_JS = """
         +'<div class="pf-foot"><button type="button" class="pf-chatback">\\u2190 Back to editor</button></div></div>';
       renderChat();
     } else {
-      back.innerHTML='<div class="pf-modal">'+modalHead()+'<div class="pf-tabs">'+tabsHTML()+'</div><div class="pf-body">'+activeHTML()+'</div><div class="pf-foot"><button type="button" class="pf-ai">'+window.RL_ICO.aistar+' Ask an AI</button><button class="pf-cancel">Cancel</button><button class="pf-save">'+(isNew?'Create profile':'Save profile')+'</button></div></div>';
-      autosizeAll();
-    } }
+      back.innerHTML='<div class="pf-modal">'+modalHead()+'<div class="pf-tabs pf-tabs-fit" role="tablist">'+tabsHTML()+'</div><div class="pf-body">'+activeHTML()+'</div><div class="pf-foot"><button type="button" class="pf-ai">'+window.RL_ICO.aistar+' Ask an AI</button><button class="pf-cancel">Cancel</button><button class="pf-save">'+(isNew?'Create profile':'Save profile')+'</button></div></div>';
+      autosizeAll(); fitTabs();
+    }
+    observeTabs(); }
   var PF_QUICK=['Accept non-reachable vulnerabilities','Block all GPL-licensed packages','Make malware findings always fail','Require packages to be 30+ days old'];
   function hashStr(s){ var h=5381; for(var i=0;i<s.length;i++) h=((h*33)^s.charCodeAt(i))>>>0; return h.toString(36); }
   function stripFence(s){ var m=String(s).match(/```(?:json)?\\s*([\\s\\S]*?)```/i); return (m?m[1]:s).trim(); }
@@ -5800,35 +5938,49 @@ _PROFILE_JS = """
     var q=(profPath?('?path='+encodeURIComponent(profPath)):'');
     fetch(BASE+'/profile'+q,{cache:'no-store',headers:window.RL_HDR(false)}).then(function(r){return r.json();}).then(function(d){
       if(!d.ok)return;
-      prof=d.profile; flattenAcc(); flattenOv();
+      prof=d.profile; flattenAcc(); flattenOv(); flattenEnv();
       origOvSig=ovSig(getPath(prof,'configuration.policy.overrides'));  // AI-saved profile is the new baseline
       origAssessSig=assessSig(getPath(prof,'configuration.policy.assessments'));
+      origGateSig=gateSig(getPath(prof,'configuration.policy'));
+      origPlatSig=platSig(getPath(prof,'configuration'));
       origModel=getPath(prof,'configuration.policy.modeling')||'';
       toast('Profile updated by AI',true);
     }).catch(function(){});
   }
   function open(){
     var q=(window.RL_PROFILE_PATH?('?path='+encodeURIComponent(window.RL_PROFILE_PATH)):'');
-    fetch(BASE+'/profile'+q,{cache:'no-store',headers:window.RL_HDR(false)}).then(function(r){return r.json();}).then(function(d){
+    (APP_PROFILE
+      ? appProfile('rl-report-profile-load')
+      : fetch(BASE+'/profile'+q,{cache:'no-store',headers:window.RL_HDR(false)}).then(function(r){return r.json();})).then(function(d){
       if(!d.ok){ toast(d.error||'Could not load profile',false); return; }
-      prof=d.profile; profPath=d.path; isNew=!d.exists; mode=isNew?'create':'edit'; activeTab='assess'; flattenAcc(); flattenOv();
+      prof=d.profile; profPath=d.path; isNew=!d.exists; mode=isNew?'create':'edit'; activeTab='target'; flattenAcc(); flattenOv(); flattenEnv();
       origOvSig=ovSig(getPath(prof,'configuration.policy.overrides'));  // baseline for the save-time re-scan diff
       origAssessSig=assessSig(getPath(prof,'configuration.policy.assessments'));
+      origGateSig=gateSig(getPath(prof,'configuration.policy'));
+      origPlatSig=platSig(getPath(prof,'configuration'));
       origModel=getPath(prof,'configuration.policy.modeling')||'';       // baseline for the save-time re-triage diff
       chatTid=''; chatMsgs=[]; chatSig=''; chatApplied={}; chatPrimed=false; presetPicked=false;
       back=document.createElement('div'); back.className='pf-back';
       document.body.appendChild(back);
       back.addEventListener('keydown',function(e){
-        if(e.target.classList.contains('rl-chat-ta')&&e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); var v=e.target.value; e.target.value=''; e.target.style.height='auto'; chatSend(v); }
+        if(e.target.classList.contains('rl-chat-ta')&&e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); var v=e.target.value; e.target.value=''; e.target.style.height='auto'; chatSend(v); return; }
+        tabKey(e);
       });
       back.addEventListener('input',function(e){
         if(e.target.classList.contains('pf-cta')) autosize(e.target);
         if(e.target.classList.contains('rl-chat-ta')){ e.target.style.height='auto'; e.target.style.height=Math.min(e.target.scrollHeight,120)+'px'; }
+        var ev=e.target.closest('[data-env-i]'); if(ev){ envRows[+ev.getAttribute('data-env-i')][ev.getAttribute('data-env-field')]=ev.value; return; }
         var ac=e.target.closest('[data-acc-i]'); if(ac){ accRows[+ac.getAttribute('data-acc-i')][ac.getAttribute('data-acc-field')]=ac.value; return; }
-        var oi=e.target.closest('[data-ov-i]'); if(oi&&oi.type!=='checkbox'){ ovRows[+oi.getAttribute('data-ov-i')][oi.getAttribute('data-ov-field')]=oi.value; }
+        var oi=e.target.closest('[data-ov-i]'); if(oi&&oi.type!=='checkbox'){ ovRows[+oi.getAttribute('data-ov-i')][oi.getAttribute('data-ov-field')]=ovValue(oi); }
       });
       back.addEventListener('change',function(e){
         var ig=e.target.closest('.pf-igntog');
+        if(ig&&ig.getAttribute('data-base')===TARGET_PATH){ var ton=ig.checked;
+          if(ton) setPath(prof,TARGET_PATH,lastTarget||{}); else { lastTarget=getPath(prof,TARGET_PATH)||null; deletePath(prof,TARGET_PATH); }
+          var tsec=ig.closest('.pf-sec'); if(tsec){ tsec.classList.toggle('pf-secoff',!ton);
+            Array.prototype.forEach.call(tsec.querySelectorAll('.pf-secbody input,.pf-secbody select'),function(s){s.disabled=!ton;}); }
+          ig.closest('.pf-switch').title=targetTitle(ton); return; }
+        var ev=e.target.closest('[data-env-i]'); if(ev){ envRows[+ev.getAttribute('data-env-i')][ev.getAttribute('data-env-field')]=ev.value; return; }
         if(ig){ var on=ig.checked; setPath(prof,ig.getAttribute('data-base')+'.ignored',!on);
           var sec=ig.closest('.pf-sec'); if(sec){ sec.classList.toggle('pf-secoff',!on);
             Array.prototype.forEach.call(sec.querySelectorAll('.pf-sev'),function(s){s.disabled=!on;}); }
@@ -5836,15 +5988,20 @@ _PROFILE_JS = """
         var el=e.target.closest('[data-path]');
         if(el){ var p=el.getAttribute('data-path');
           if(el.classList.contains('pf-sev')){ if(el.value==='default') deletePath(prof,p); else setPath(prof,p,el.value); el.setAttribute('data-sev',el.value); return; }
+          if(p.indexOf(TARGET_PATH+'.')===0){ var tv=String(el.value||'').trim(); if(tv) setPath(prof,p,tv); else deletePath(prof,p); return; }
+          if(p===AI_PATH){ if(el.checked) setPath(prof,p,true); else deletePath(prof,p);
+            var ais=el.closest('.pf-sec'); if(ais) ais.classList.toggle('pf-secoff',!el.checked); el.closest('.pf-switch').title=aiTitle(el.checked); return; }
           var v; if(el.type==='checkbox')v=el.checked; else if(el.type==='number'){v=parseInt(el.value,10); if(isNaN(v))v=0;} else v=el.value; setPath(prof,p,v); return; }
         var ac=e.target.closest('[data-acc-i]'); if(ac){ accRows[+ac.getAttribute('data-acc-i')][ac.getAttribute('data-acc-field')]=ac.value; return; }
-        var oi=e.target.closest('[data-ov-i]'); if(oi){ var oo=ovRows[+oi.getAttribute('data-ov-i')], of=oi.getAttribute('data-ov-field'); oo[of]=(oi.type==='checkbox')?oi.checked:oi.value;
+        var oi=e.target.closest('[data-ov-i]'); if(oi){ var oo=ovRows[+oi.getAttribute('data-ov-i')], of=oi.getAttribute('data-ov-field'); oo[of]=ovValue(oi);
           if(oi.classList.contains('pf-sev')) oi.setAttribute('data-sev',oi.value);
           if(of==='enabled'){ var sw=oi.closest('.pf-switch'); if(sw) sw.title=oi.checked?'Enabled \\u2014 click to disable':'Disabled \\u2014 click to enable';
             var tr=oi.closest('tr'), bl=tr&&tr.querySelector('.pf-sev[data-ov-field="blocker"]'); if(bl) bl.disabled=!oi.checked; } return; }
       });
       back.addEventListener('click',function(e){
         if(e.target===back||e.target.closest('.pf-x')||e.target.closest('.pf-cancel')){ close(); return; }
+        if(moreMenu&&!e.target.closest('.rl-menu')&&!e.target.closest('.pf-tab-more')) closeMoreMenu();
+        var mt=e.target.closest('.pf-tab-more'); if(mt){ if(moreMenu) closeMoreMenu(); else openMoreMenu(mt); return; }
         var pp=e.target.closest('.pf-preset'); if(pp){ usePreset(pp.getAttribute('data-preset-id')); return; }
         if(e.target.closest('.pf-create')){ mode='edit'; paintModal(); return; }
         if(e.target.closest('.pf-ai')){ mode='chat'; paintModal(); chatStartPoll(); var t=back.querySelector('.rl-chat-ta'); if(t)setTimeout(function(){t.focus();},20); return; }
@@ -5852,19 +6009,21 @@ _PROFILE_JS = """
         if(e.target.closest('.rl-chat-send')){ var ta=back.querySelector('.rl-chat-ta'); if(ta){ var v=ta.value; ta.value=''; ta.style.height='auto'; chatSend(v); } return; }
         var ch=e.target.closest('.rl-chip'); if(ch){ chatSend(ch.textContent); return; }
         if(e.target.closest('.pf-save')){ save(); return; }
-        var tb=e.target.closest('[data-tab]'); if(tb){ activeTab=tb.getAttribute('data-tab'); rerender(); return; }
-        var tg=e.target.closest('td.pf-togc'); if(tg){ var rw=tg.parentElement, det=rw.nextElementSibling; if(det&&det.classList.contains('pf-det')){ det.hidden=!det.hidden; rw.classList.toggle('open',!det.hidden); } return; }
+        var tb=e.target.closest('[data-tab]'); if(tb){ var picked=!!tb.closest('.rl-menu'); activeTab=tb.getAttribute('data-tab'); rerender(); if(picked){ var cur=back.querySelector('.pf-tabs .pf-tab.active:not([hidden])'); if(cur)cur.focus(); } return; }
+        var tg=e.target.closest('td.pf-togc'); if(tg){ var rw=tg.parentElement, det=rw.nextElementSibling; if(det&&det.classList.contains('pf-det')){ det.hidden=!det.hidden; rw.classList.toggle('open',!det.hidden); if(!det.hidden) Array.prototype.forEach.call(det.querySelectorAll('.pf-cta'),autosize); } return; }
         var tm=e.target.closest('[data-tm]'); if(tm){ var tk=tm.getAttribute('data-tm');
           for(var ti=0;ti<TM_PRESETS.length;ti++){ if(TM_PRESETS[ti].key===tk){ setPath(prof,'configuration.policy.modeling',TM_PRESETS[ti].text); break; } }
           rerender(); return; }
         var b=e.target.closest('[data-act]'); if(!b)return;
         var act=b.getAttribute('data-act'), gc='configuration.policy.governance.community.';
-        if(act==='gov-add'){ getPath(prof,gc+b.getAttribute('data-list')).push({pattern:'',audit:{author:'',timestamp:nowISO(),reason:''}}); rerender(); openLastRow(); }
+        if(act==='gov-add'){ var gl=gc+b.getAttribute('data-list'); if(!Array.isArray(getPath(prof,gl))) setPath(prof,gl,[]); getPath(prof,gl).push({pattern:'',audit:{author:'',timestamp:nowISO(),reason:''}}); rerender(); openLastRow(); }
         else if(act==='gov-rm'){ getPath(prof,gc+b.getAttribute('data-list')).splice(+b.getAttribute('data-i'),1); rerender(); }
         else if(act==='acc-add'){ accRows.push({cat:'vulnerabilities',enabled:true,statement:'',author:'',reason:'',timestamp:''}); rerender(); openLastRow(); }
         else if(act==='acc-rm'){ accRows.splice(+b.getAttribute('data-i'),1); rerender(); }
         else if(act==='ov-add'){ ovRows.push({id:'',blocker:'fail',enabled:true,reason:'',author:'',timestamp:'',apply_to:['any']}); rerender(); openLastRow(); }
         else if(act==='ov-rm'){ ovRows.splice(+b.getAttribute('data-i'),1); rerender(); }
+        else if(act==='env-add'){ envRows.push({name:'',value:'',raw:null}); rerender(); var names=back.querySelectorAll('[data-env-field="name"]'); if(names.length) names[names.length-1].focus(); }
+        else if(act==='env-rm'){ envRows.splice(+b.getAttribute('data-i'),1); rerender(); }
         else if(act==='tm-clear'){ setPath(prof,'configuration.policy.modeling',''); rerender(); }
       });
       paintModal();
@@ -5872,6 +6031,7 @@ _PROFILE_JS = """
   }
   var gear=document.getElementById('rl-gear');
   if(gear) gear.addEventListener('click',open);
+  window.addEventListener('resize',closeMoreMenu);
 })();
 """
 
@@ -6294,6 +6454,7 @@ def _html_page(title, body, profile_path="", bridge_port=_BRIDGE_PORT, bridge_to
         f'{_DT_MODAL}\n'
         f'<script>\nwindow.RL_BRIDGE_PORT={bridge_port};\nwindow.RL_BRIDGE_TOKEN={json.dumps(bridge_token or "")};\n'
         f'window.RL_PROFILE_PATH={json.dumps(profile_path or "")};\nwindow.RL_ICO={json.dumps(_ICONS)};\n'
+        f'window.RL_TARGET_CHOICES={json.dumps(_target_choices())};\n'
         # Headers for every bridge call: the capability token (+ JSON content-type for writes).
         # /ping is exempt (public liveness probe, kept a simple request for autodetect).
         f'window.RL_HDR=function(json){{var h=json?{{"Content-Type":"application/json"}}:{{}};'
@@ -6663,6 +6824,14 @@ def _dedup_cve_findings(packages):
 #   LOW    → confirmed active findings (no critical/high, no rejections)
 #   CLEAR  → no active confirmed findings, no rejections
 # ---------------------------------------------------------------------------
+
+
+def _develop_only(pkg):
+    return pkg.get("scenarios") == ["develop"]
+
+
+def _develop_only_deferral(rem):
+    return rem.get("status") == "skipped" and rem.get("deferred") == "develop_only"
 
 
 def _gov_blocking(pkg):
@@ -8189,6 +8358,8 @@ def _pipeline_meta(plan):
           '<span>Enter planning mode</span></button>'
         + f'<button type="button" class="pl-vex" role="menuitem">{_ICONS["download"]}'
           '<span>Download VEX document</span></button>'
+        + f'<button type="button" class="pl-copy" role="menuitem">{_ICONS["download"]}'
+          '<span>Download SSCS report</span></button>'
         + '</div></div>'
     )
 
@@ -8457,21 +8628,62 @@ def _age_gate_today():
     return datetime.now(timezone.utc).date()
 
 
+_CONFUSION_WARNING_PURL = re.compile(r"'(pkg:[^']+)' resolves on the public registry")
+_CONFUSION_WARNING = "Declared private, found on the public registry"
+_SCAN_WARNING = "The scan reported a warning"
+
+
+def _warning_key(manifest_id, purl):
+    return (manifest_id or "", unquote((purl or "").split("?", 1)[0]))
+
+
+def _scan_warnings(packages, manifests):
+    known = {_warning_key(p.get("manifest_id"), p.get("purl")) for p in packages}
+    by_package, loose = {}, []
+    for manifest in manifests or []:
+        for text in manifest.get("warnings") or []:
+            if not isinstance(text, str) or not text:
+                continue
+            match = _CONFUSION_WARNING_PURL.search(text)
+            key = _warning_key(manifest.get("id"), match.group(1)) if match else None
+            if key in known:
+                by_package.setdefault(key, []).append(text)
+            else:
+                loose.append((manifest.get("id") or "", text))
+    return by_package, loose
+
+
+def _warning_item(sentence, text, purl, manifest_id):
+    info = f'<span class="warn-info" data-tip="{_esc(text)}">{_ICONS["info"]}</span>'
+    return (f'<span class="callout-txt">{_ICONS["warn"]} {_esc(sentence)}{info}</span>'
+            f'<span class="callout-act">{_kebab("governance", purl, manifest_id, "", sentence, gate="warning")}</span>')
+
+
+def _scan_warnings_callout(loose):
+    if not loose:
+        return ""
+    items = [_warning_item(_SCAN_WARNING, text, "", manifest_id) for manifest_id, text in loose]
+    return _callout("<strong>Scan warnings</strong>", items, "gov gov-warning")
+
+
 def _governance_callout(pkg):
     blocked = [g for g in (pkg.get("governance") or []) if g.get("status") == "blocked"]
-    if not blocked:
+    warnings = pkg.get("_scan_warnings") or []
+    if not blocked and not warnings:
         return ""
     purl        = pkg.get("purl", "")
     manifest_id = pkg.get("manifest_id", "")
     clears_on   = _age_gate_clears_on(pkg)
+    keyed       = any(g.get("kind") for g in blocked)
     items = []
     for g in blocked:
         reason = g.get("reason", "")
         acc    = g.get("acceptance")
+        entry  = (g.get("kind") or reason) if keyed else ""
         if clears_on and _age_gate_block(g):
             reason = f"{reason} · " + ("rescan now" if clears_on <= _age_gate_today() else f"clears on {clears_on.isoformat()} · rescan then")
         # an accepted governance block carries a change ⓘ -> offer "Revert changes" (clears the acceptance)
-        kebab  = _kebab("governance", purl, manifest_id, "", reason, reverted=("governance" if acc else ""))
+        kebab  = _kebab("governance", purl, manifest_id, entry, reason, reverted=("governance" if acc else ""))
         if acc:
             # accepted governance: render the ACCEPTED tag + the audit tooltip (mode 'accepted'),
             # mirroring how accepted CVEs/policy show. It no longer blocks (see _gov_blocking).
@@ -8488,8 +8700,14 @@ def _governance_callout(pkg):
                 f"<span class=\"callout-txt\">{_ICONS['block']} {_esc(reason)}</span>"
                 f"<span class=\"callout-act\">{kebab}</span>"
             )
+    items += [_warning_item(_CONFUSION_WARNING, text, purl, manifest_id) for text in warnings]
     # When every block is accepted the section is no longer a hard block — tone it down.
-    cls = "gov" if any(not g.get("acceptance") for g in blocked) else "gov gov-accepted"
+    if any(not g.get("acceptance") for g in blocked):
+        cls = "gov"
+    elif warnings:
+        cls = "gov gov-warning"
+    else:
+        cls = "gov gov-accepted"
     return _callout("<strong>Governance</strong>", items, cls)
 
 
@@ -9236,6 +9454,21 @@ def _inv_evidence_html(purl, label, inv, project_root, include_source):
     return head + detail_html + path_html + _evid_sites_html(sites, project_root, include_source)
 
 
+def _affected_components(f):
+    affects = (f.get("assessment") or {}).get("affects") or []
+    return [p for p in affects if isinstance(p, str) and p.startswith("pkg:")]
+
+
+def _affected_label(purl):
+    name, version = _purl_name_version(purl)
+    return f"{name} {version}".strip()
+
+
+def _affected_link(purl, linked_short):
+    code = _code(_affected_label(purl))
+    return _a(f"#{purl_to_anchor(purl)}", code) if short_purl(purl) in linked_short else code
+
+
 def _cve_detail_row(f, purl, manifest_id, cls, score, project_root, intro=""):
     """One CVE detail row (the two-panel expansion) for the summary row above it.
     Extracted verbatim from the _cve_table loop so the diff's resolved GHOST rows can
@@ -9281,6 +9514,12 @@ def _cve_detail_row(f, purl, manifest_id, cls, score, project_root, intro=""):
         right_rows += (f'<div class="cvd-row">'
                        f'<div class="cvd-row-label">Version</div>'
                        f'<div class="cvd-row-body">{ver_body}</div></div>')
+
+    components = _affected_components(f)
+    if components:
+        right_rows += (f'<div class="cvd-row">'
+                       f'<div class="cvd-row-label">Affects</div>'
+                       f'<div class="cvd-row-body">{", ".join(_code(_affected_label(p)) for p in components)}</div></div>')
 
     # REACHABILITY row
     reach_state = reach.get("state", "")
@@ -9352,6 +9591,8 @@ def _cve_detail_row(f, purl, manifest_id, cls, score, project_root, intro=""):
         badge_cls, badge_lbl = "blocked", "Blocked"
     elif rem_status == "accepted_risk":
         badge_cls, badge_lbl = "accepted", "Accepted Risk"
+    elif _develop_only_deferral(rem):
+        badge_cls, badge_lbl = "deferred", "Deferred"
     else:
         badge_cls, badge_lbl = "pending", "Pending"
     rem_inner = f'<span class="cvd-status {badge_cls}">{_esc(badge_lbl)}</span>'
@@ -9465,6 +9706,11 @@ def _cve_table(findings, purl, manifest_id="", project_root=None, linked_purls=N
         # Summary row (diff mode annotates in place: New / Retriaged chip after the summary
         # text, the retriaged row's CVSS quieted via the tr class -- owned voices only).
         diff_cls, diff_chip = _diff_row_extra(manifest_id, purl, f["id"])
+        components = _affected_components(f)
+        affects_html = (
+            ' <span class="cve-affects">&middot; affects '
+            f'{", ".join(_affected_link(p, linked_short) for p in components)}</span>'
+        ) if components else ""
         tbody_html += (
             f'<tr class="sev-{cls} cve-row{diff_cls}">'
             f'<td class="sev-bar"></td>'
@@ -9477,7 +9723,7 @@ def _cve_table(findings, purl, manifest_id="", project_root=None, linked_purls=N
             f' <a id="{_esc(anchor_id)}">{_esc(f["id"])}</a></td>'
             f'<td><span class="cvss cvss-{cls}">{score_str}</span></td>'
             f'<td><span class="rtag rtag-{rcls}">{_esc(risk)}</span></td>'
-            f'<td class="cve-summary">{_esc(f.get("label",""))}{diff_chip}</td>'
+            f'<td class="cve-summary">{_esc(f.get("label",""))}{affects_html}{diff_chip}</td>'
             f'<td class="cve-signals"><div>{sig_html}</div></td>'
             f'<td class="rl-cell">{_kebab("cve", purl, manifest_id, f["id"], f.get("label", ""), reverted=cve_rev)}</td>'
             f'</tr>'
@@ -9897,10 +10143,10 @@ def _manifest_tail(purl, manifest_id, siblings, manifest_map, linked=True):
     return f'<span class="dc-also">also in {first}{more}</span>'
 
 
-def _card_head(icon, purl, status, status_info_html="", target_miss=""):
+def _card_head(icon, purl, status, status_info_html="", target_miss="", scope=""):
     """The <h3> header shared by the live card and the preview panels: icon + purl + status badge
     (+ the live card's status-info ⓘ, empty for read-only previews)."""
-    return (f'<h3>{icon}{_purl_code(purl, target_miss)} — '
+    return (f'<h3>{icon}{_purl_code(purl, target_miss, scope)} — '
             f'{_status_badge(status)}{status_info_html}</h3>')
 
 
@@ -10023,16 +10269,19 @@ def _pkg_card(pkg, reverse_deps, scan_time, policy_violations, manifest_map=None
     multi_manifest = len(manifest_map or {}) > 1
     tail = (_manifest_tail(purl, manifest_id, pkg.get("_sibling_manifests"), manifest_map,
                            linked=pkg.get("_sibling_links", True)) if multi_manifest else "")
+    scenarios = pkg.get("scenarios")
+    scope_tail = '<span class="dc-scope">develop only</span>' if _develop_only(pkg) else ""
+    scope_reading = ", ".join(s for s in scenarios if isinstance(s, str)) if isinstance(scenarios, list) else ""
     if chain_html is None:
         chain_html = (
             f'<span class="dep-chain">{_ICONS["package"]} Direct dependency'
-            f'{" in " + _code(manifest_file) if manifest_file else ""}{tail}'
+            f'{" in " + _code(manifest_file) if manifest_file else ""}{scope_tail}{tail}'
             f'</span>'
         )
     else:
         chain_html = (
             f'<span class="dep-chain">{_ICONS["link"]} Transitive dependency'
-            f'{" in " + _code(manifest_file) if manifest_file else ""}{tail}'
+            f'{" in " + _code(manifest_file) if manifest_file else ""}{scope_tail}{tail}'
             f'</span>{chain_html}'
         )
     chain_html = chain_html or ""
@@ -10154,7 +10403,8 @@ def _pkg_card(pkg, reverse_deps, scan_time, policy_violations, manifest_map=None
     cur_head = (
         # Diff mode: a NEW package's chip rides the card head, directly after the badge.
         _card_head(icon, purl, status, _diff_head_chip(manifest_id, purl) + status_info_html,
-                   target_miss=_target_miss_note(pkg, _SCAN_TARGET) if pkg.get("target_miss") else "")
+                   target_miss=_target_miss_note(pkg, _SCAN_TARGET) if pkg.get("target_miss") else "",
+                   scope=scope_reading)
         + chain_html
         + (f'<div class="pkg-meta">{"".join(meta_spans)}</div>' if meta_spans else "")
         + chips_html
@@ -10489,7 +10739,7 @@ def _vuln_lifecycle_chart(packages, plan):
             "verdict":    triage.get("verdict"),
             "adjustment": triage.get("severity_adjustment"),
             "notes":      triage.get("notes", ""),
-            "rem_status": rem.get("status"),
+            "rem_status": "deferred" if _develop_only_deferral(rem) else rem.get("status"),
             "exploit":    sorted(flags),
         }
 
@@ -10614,7 +10864,7 @@ def _vuln_lifecycle_chart(packages, plan):
         "h+='<div class=\"lc-tip-notes\">'+esc(n)+'</div>';}}"
         "if(d.rem_status){"
         "h+='<hr class=\"lc-tip-sep\">';"
-        "const rm={resolved:window.RL_ICO.resolved+' Resolved',accepted_risk:'Accepted risk',blocked:window.RL_ICO.blocked+' Blocked',skipped:'Skipped'};"
+        "const rm={resolved:window.RL_ICO.resolved+' Resolved',accepted_risk:'Accepted risk',blocked:window.RL_ICO.blocked+' Blocked',skipped:'Skipped',deferred:'Deferred'};"
         "h+=row('Remediation',rm[d.rem_status]||esc(d.rem_status));}"
         "h+='</div>';"
         "tip.innerHTML=h;lcE=ev;_lcPlace();tip.style.display='block';}"
@@ -11254,6 +11504,23 @@ def _license_compliance_card(packages, linked_purls=None, reverse_deps=None):
 # ---------------------------------------------------------------------------
 
 _BEHAVIOR_REVIEW_MODULE = None
+_PLAN_MODULE = None
+
+
+def _target_choices() -> dict:
+    global _PLAN_MODULE
+    if _PLAN_MODULE is None:
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location(
+                "_plan_for_report", os.path.join(os.path.dirname(os.path.abspath(__file__)), "plan.py"))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _PLAN_MODULE = mod
+        except Exception:  # without plan.py the editor's pickers offer only the profile's own values
+            _PLAN_MODULE = False
+    choices = getattr(_PLAN_MODULE, "TARGET_CHOICES", None) or {}
+    return {key: list(values) for key, values in choices.items()}
 
 
 def _behavior_review():
@@ -12511,10 +12778,12 @@ def render_report(plan, policy_by_purl, bridge_port=_BRIDGE_PORT, bridge_token="
     manifests_by_purl: dict = {}
     for pkg in active_pkgs:
         manifests_by_purl.setdefault(pkg.get("purl", ""), []).append(pkg.get("manifest_id", ""))
+    warned, loose_warnings = _scan_warnings(packages, manifests)
     for pkg in active_pkgs:
         purl = pkg.get("purl", "")
         pkg["_first_occurrence"] = purl not in seen_purls
         pkg["_sibling_manifests"] = manifests_by_purl.get(purl, [])
+        pkg["_scan_warnings"] = warned.get(_warning_key(pkg.get("manifest_id"), purl), [])
         seen_purls.add(purl)
         cards.append(_pkg_card(
             pkg, reverse_deps, scan_time,
@@ -12534,6 +12803,7 @@ def render_report(plan, policy_by_purl, bridge_port=_BRIDGE_PORT, bridge_token="
         findings_html = f'<p>{_ICONS["resolved"]} No packages found in the scan.</p>'
 
     blocked_html = _blocked_section(packages, linked_purls)
+    scan_warnings_html = _scan_warnings_callout(loose_warnings)
 
     # Implementation
     impl_html = ""
@@ -12648,6 +12918,7 @@ def render_report(plan, policy_by_purl, bridge_port=_BRIDGE_PORT, bridge_token="
         _pipeline_meta(plan),
         '<h2 id="summary">Summary</h2>',
         _dashboard(packages, stats),
+        *([scan_warnings_html] if scan_warnings_html else []),
         _actions_section(packages),
         _package_age_chart(packages, plan),
         _vuln_lifecycle_chart(packages, plan),
@@ -12903,6 +13174,7 @@ def render_package_card(plan, options=None):
             pkg["_drift_siblings"] = sibs
         pkg["_sibling_manifests"] = [q.get("manifest_id", "") for q in packages if q.get("purl") == pkg.get("purl")]
         pkg["_sibling_links"] = False
+        pkg["_scan_warnings"] = _scan_warnings(packages, manifests)[0].get(_warning_key(pkg.get("manifest_id"), pkg.get("purl")), [])
 
         card = _pkg_card(pkg, reverse_deps, scan_time, policy_by_purl, manifest_map,
                          linked_purls, project_root, cve_source_finding, virt=False)

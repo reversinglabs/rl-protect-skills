@@ -43,7 +43,7 @@ python ${CLAUDE_PLUGIN_ROOT}/skills/rl-protect-report/scripts/make_report.py [op
 | `--report <path>` | `rl-protect.report.json` | Path to the rl-protect JSON report |
 | `--manifest <path>` | *(report path)* | Manifest or lock file that was scanned — shown in the report header in place of the JSON report path |
 | `--output <path>` | `rl-protect.report.md` | Path to write the Markdown file. Use `-` for stdout. |
-| `--template <concise\|expanded\|verbose>` | *(expanded)* | Report template — sets a preset combination of display options. Individual flags override the template. |
+| `--template <concise\|expanded\|verbose>` | *(none)* | Report template — sets a preset combination of display options. Individual flags override the template. |
 | `--level <fail\|warn\|pass>` | `fail` | Which packages receive full detail. `fail` = rejected only; `warn` = rejected + warnings; `pass` = all packages. Overrides `--template`. |
 | `--assessment <table\|simplified\|off>` | `simplified` | Assessment display style in package sections. Overrides `--template`. |
 | `--no-vulnerabilities` | off | Omit the vulnerability table from package sections |
@@ -57,15 +57,15 @@ python ${CLAUDE_PLUGIN_ROOT}/skills/rl-protect-report/scripts/make_report.py [op
 | Template | Sections | Assessment | Vulnerabilities | License | Policy |
 |----------|----------|------------|-----------------|---------|--------|
 | `concise` | Summary table (linked to Spectra Assure Community) + Version Update Plan, no package detail sections, no TOC | off | no | no | no |
-| `expanded` | Rejected packages + TOC | simplified | yes | yes | no |
+| `expanded` | Rejected + warnings + TOC | simplified | yes | yes | no |
 | `verbose` | Rejected + warnings + passing + TOC | table | yes | yes | yes |
 
-When no `--template` is given the defaults match `expanded`.
+When no `--template` is given, only rejected packages get detail sections and license info is off (`--level fail`, simplified assessment, vulnerabilities on). Pass `--template expanded` to add warnings and license info.
 
 #### Examples
 
 ```bash
-# Default (expanded): rejected packages with simplified assessment and vulnerabilities
+# Default: rejected packages with simplified assessment and vulnerabilities
 python ${CLAUDE_PLUGIN_ROOT}/skills/rl-protect-report/scripts/make_report.py --no-error-code
 
 # Concise: summary table and version update plan only

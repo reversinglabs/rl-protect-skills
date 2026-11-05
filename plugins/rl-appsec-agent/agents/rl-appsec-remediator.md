@@ -103,6 +103,8 @@ python {plan.py} remediate \
 python {plan.py} component-check --plan {plan_path} --cve {CVE-ID} --purl {purl}
 ```
 
+**rl-protect 1.2.0 may name the affected component itself.** When the full finding's `assessment.affects` (`plan.py finding`) lists `pkg:` purls and every one of them is a package other than the one carrying the finding, the CVE lives in those components: still run `component-check`, and add each such purl to its pin targets as if it were in `fix_targets` (below). If pinning cannot clear the CVE on the re-scan (for example the component is bundled inside the host and the manifest cannot pin it), fall back to the host-version workflow. The literal `non-manifest-component` names nothing — rl-protect writes it on nearly every CVE, a package's own included — so an `affects` holding only that, or no `affects` at all, changes nothing: use `component-check` as below.
+
 - **`affected`** — the affected dependency is present at a vulnerable version. The fix is a **manifest pin on the dependency**, not a host upgrade: for each entry in `fix_targets` (the dependency purl), pin/raise that dependency to a clean version. **Get the target version from the explorer** — the dependency's `version_options` (scan-validated: the smallest version whose `resolves` includes this CVE with empty `introduces`); if the explorer hasn't covered that dependency yet, run `explore-versions.py --package {dep-purl}` to find it. Add the constraint (e.g. `certifi>=2024.7.4` to `requirements.txt`), then run the standard re-scan gate + behavior diff + full re-scan below (the pinned dependency is the "new version"; the host needs no change). **For a lock-file plan, the pin goes in the *source manifest* and you regenerate the lock** (see "When the scanned file is a lock file") — the same source-edit-then-regenerate rule as a normal upgrade.
 - **`unknown`** — there is no distinct vulnerable dependency to pin (the dependency resolves clean, or it's bundled/unresolvable). Do **not** change the triage verdict — the finding stays `CONFIRMED` per the triager. Fall back to the host-version workflow below (or, if no host upgrade resolves it either, report it as not-upgrade-fixable and leave it for acceptance/compensating control — do not invent a fix). A genuinely-inactive roll-up would already be `TRIAGED` by rl-protect (not your concern here).
 
@@ -232,10 +234,13 @@ behavioral/TH findings are per-**file**, so the gate and the diff must assess th
 artifact the plan was built from. Read the plan's target and reuse it verbatim; it is empty for an
 untargeted or non-PyPI plan, in which case every command below is unchanged:
 ```bash
-TARGET=$(python {plan.py} target-flags --plan {plan})   # e.g. --target-python=3.12 --target-os=linux ...
+TARGET=$(python {plan.py} target-flags --plan {plan} --profile {profile})   # e.g. --target-python=3.12 --target-os=linux ...
 ```
 Never re-derive or invent these flags — a target that disagrees with the plan's silently compares
-different wheels.
+different wheels. `{profile}` is the rl-protect profile you were told to pass on every scan; leave
+`--profile {profile}` out on the Portal policy (no profile). `$TARGET` is empty while that profile, or
+the recipe's `targetFrom: "profile"`, sets the platform: the `--profile` you pass on every scan carries
+it then, and a `--target-*` flag beside it would make rl-protect ignore the profile's platform.
 
 **2. Re-scan the new version:**
 ```bash
@@ -299,7 +304,7 @@ step.
 ```bash
 rl-protect scan {manifest-or-lock-file} \
     --check-deps={recorded-recipe} \    # e.g. release,transitive (+ --transitive-depth) for a lock plan
-    $TARGET \                           # the plan's artifact-selection target (empty if untargeted)
+    $TARGET \                           # the plan's artifact-selection target (empty if untargeted or set by the profile)
     --save-report={tmp_dir}/post-upgrade.report.json \
     --no-tracking
 

@@ -26,7 +26,7 @@ Each project gets its **own bridge on its own port**, so several reports can be 
 
 ```bash
 RL_BRIDGE_QUEUE={queue} python - <<'PY'
-import os, urllib.request, json, pathlib, hashlib
+import os, socket, urllib.request, json, pathlib, hashlib
 # /ping no longer leaks the absolute path (security); it exposes a non-reversible project id
 # (sha256(project_dir)[:16]). Recognise our own bridge by matching that id. The queue now lives
 # under <project>/.rl-protect/plan/, so walk up out of .rl-protect to the project root.
@@ -35,9 +35,13 @@ proj = next((a.parent for a in [q, *q.parents] if a.name == ".rl-protect"), q.pa
 mine = hashlib.sha256(str(proj).encode("utf-8")).hexdigest()[:16]
 for p in range(7357, 7377):
     try:
+        socket.create_connection(("127.0.0.1", p), timeout=3).close()
+    except OSError:
+        print(p, "start"); break               # free port -> start our bridge here
+    try:
         pid = json.load(urllib.request.urlopen(f"http://127.0.0.1:{p}/ping", timeout=1)).get("project", "")
     except Exception:
-        print(p, "start"); break               # free port -> start our bridge here
+        continue                                # a bridge still rendering its report, or not a bridge
     if pid == mine:
         print(p, "reuse"); break                # our bridge is already up on this port
 else:
@@ -330,6 +334,6 @@ If an action fails, resolve it `failed` with the reason rather than leaving it s
 Disabling a policy can only be applied by the **scanner**, so don't patch the plan — **re-derive it from the manifest + profile by re-running the whole audit**. This is consistent by construction (the disabled policy simply stops appearing; everything else is recomputed):
 
 1. **Read the recipe** the original scan used — `plan.py export --plan {plan}` → `analysis.recipe` = `{check_deps, transitive_depth, target?}` (and `analysis.report.manifests` for the manifest files). When `target` is present, get its scan flags with `plan.py target-flags --plan {plan}` and pass them to **every** scan in the rebuild, so the re-import resolves the same PyPI artifacts the plan was built from. Don't re-derive a target — a mismatched one silently swaps which wheel each finding describes.
-2. **Re-run the audit at that recipe** with the **scan-safe** profile (strip **both** `acceptance` and `modeling` for the scan — the rl-protect scanner rejects either policy key, even when empty; keep `overrides` and pass the full profile to `create` — the usual split): `rl-appsec-assessor` (scan + `create --check-deps {check_deps} [--transitive-depth N]`) → `rl-appsec-triager` (re-derives triage **and** re-applies the profile's acceptance rules) → `rl-appsec-investigator` if malware. Start the plan fresh (the rebuild owns all findings). A `--reset` create **carries the recipe's target across** when the assessor doesn't re-supply one, so a rebuild can never silently drop it.
+2. **Re-run the audit at that recipe** with the profile (rl-protect 1.2.0 or newer accepts its `acceptance` and `modeling` keys, so pass the same full profile to the scan and to `create`): `rl-appsec-assessor` (scan + `create --check-deps {check_deps} [--transitive-depth N]`) → `rl-appsec-triager` (re-derives triage **and** re-applies the profile's acceptance rules) → `rl-appsec-investigator` if malware. Start the plan fresh (the rebuild owns all findings). A `--reset` create **carries the recipe's target across** when the assessor doesn't re-supply one, so a rebuild can never silently drop it.
 3. **Track it — this is long.** Post a `progress` line at each phase so the plan-bar row shows live activity rather than a silent spinner, e.g. `… progress {id} "Re-scanning (release,develop,transitive)…"`, then `"Rebuilding plan…"`, `"Triaging N CVEs…"`. Post one before each multi-minute agent so the row never looks dead. **Batch:** fold all of one Execute's suppresses into a **single** re-audit.
 4. **Finish:** regenerate the report (bumps the version → the **refresh nudge** pulses for the user to click) and `resolve` the suppress action(s) `done`.

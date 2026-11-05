@@ -10,11 +10,11 @@ Multiple agents can write to it concurrently — SQLite serializes writers nativ
 via WAL mode, so no external locking is required.
 
 Subcommands:
-  create          --report <path> --manifest-id <uuid> [--manifest <name>] [--profile <path>]
-                  [--check-deps <scope>] [--transitive-depth <N>] [--target-json <json>]
+  create          --report <path> --manifest-id <uuid> [--manifest <name>] [--profile <path>] [--portal]
+                  [--check-deps <scope>] [--transitive-depth <N>] [--target-json <json>] [--target-from profile]
                   (scan recipe, for an identical re-scan)
   set-target      --plan <path> --target-json <json>        (durable artifact-selection override)
-  target-flags    --plan <path> [--json]                    (recipe target -> rl-protect scan flags)
+  target-flags    --plan <path> [--profile <path>] [--json] (recipe target -> rl-protect scan flags; none under a profile platform)
   tasks           --plan <path> [--limit <n>] [--offset <n>]
   assess          --plan <path> --manifest <uuid> --purl <purl> --cve <id> --state <state>
                   [--justification <j>] [--detail <s>] [--call-site <f:l> ...] [--notes <s>]
@@ -44,7 +44,7 @@ Subcommands:
                   (each entry must include manifest_id)
   revert          --plan <path> --manifest <uuid> --purl <purl> --cve <id>
                   (clear a finding's accepted_risk overlay - render-only, no re-scan)
-  accept-governance --plan <path> --manifest <uuid> --purl <purl>
+  accept-governance --plan <path> --manifest <uuid> --purl <purl> [--entry <key> ...]
                   --statement <s> --author <s> --reason <s> [--timestamp <iso>] | --clear
   implement       --plan <path> [--file <path:change> ...]
                   [--suite <s>] [--passed <n>] [--failed <n>] [--test-notes <s>]
@@ -101,6 +101,8 @@ TRIAGE_VERDICTS = {"CONFIRMED", "UPGRADED", "DOWNGRADED", "FIX_REVISED", "FALSE_
 SEVERITY_ADJUSTMENTS = {"UPGRADED", "DOWNGRADED", "UNCHANGED"}
 REMEDIATE_STATUSES = {"resolved", "blocked", "accepted_risk", "skipped"}
 REMEDIATE_ACTIONS = {"upgrade", "override", "remove", "code_change", "none"}
+REMEDIATE_DEFERRALS = {"develop_only": "Development only"}
+DEVELOP_ONLY_PRIORITY_FLOOR = 2
 
 TRIAGE_ALLOWED = {
     "triaged_at", "verdict", "severity_adjustment", "cvss", "epss", "exploit",
@@ -178,7 +180,7 @@ _TAINT_STEP_ROLES = {"source", "step", "sink"}
 REMEDIATE_ALLOWED = {
     "remediated_at", "status", "action", "old_version", "new_version",
     "blocker", "compensating_controls", "rescan", "diff", "notes", "summary",
-    "acceptance",
+    "acceptance", "deferred",
 }
 
 MANIFEST_CANDIDATES = [
@@ -214,6 +216,8 @@ _PACKAGE_LATE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("provenance",      "TEXT"),
     ("target_miss",     "INTEGER"),
     ("artifact",        "TEXT"),
+    ("scenarios",       "TEXT"),
+    ("ai_code_intent",  "TEXT"),
 )
 
 
@@ -242,6 +246,10 @@ def _ensure_manifest_columns(conn: sqlite3.Connection) -> None:
         conn.commit()
 
 
+def _ensure_manifest_warnings(conn: sqlite3.Connection) -> None:
+    conn.execute("CREATE TABLE IF NOT EXISTS manifest_warnings (manifest_id TEXT, text TEXT)")
+
+
 def _qualified_like(purl: str) -> str:
     """The LIKE pattern for "this purl, carrying a ?qualifier": the purl's own `%`, `_` and `\\` are
     literal (`my_pkg` must never match `myXpkg`); pair it with ESCAPE '\\'."""
@@ -259,6 +267,7 @@ def _open_db(path: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     _ensure_package_columns(conn)
     _ensure_manifest_columns(conn)
+    _ensure_manifest_warnings(conn)
     return conn
 
 
@@ -302,6 +311,8 @@ def _init_db(path: Path) -> sqlite3.Connection:
             provenance       TEXT,
             target_miss      INTEGER,
             artifact         TEXT,
+            scenarios        TEXT,
+            ai_code_intent   TEXT,
             PRIMARY KEY (manifest_id, purl)
         );
         CREATE TABLE IF NOT EXISTS findings (
@@ -320,6 +331,7 @@ def _init_db(path: Path) -> sqlite3.Connection:
     """)
     _ensure_manifest_columns(conn)
     _ensure_package_columns(conn)
+    _ensure_manifest_warnings(conn)
     return conn
 
 
@@ -416,6 +428,17 @@ def _priority(exploit: list, base_score: float) -> int:
     if base_score >= 7.0:
         return 2
     return 3
+
+
+def _develop_only(scenarios: object) -> bool:
+    return scenarios == ["develop"]
+
+
+def _vulnerability_priority(exploit: list, base_score: float, scenarios: object) -> int:
+    priority = _priority(exploit, base_score)
+    if _develop_only(scenarios):
+        return max(priority, DEVELOP_ONLY_PRIORITY_FLOOR)
+    return priority
 
 
 _SCRIPTS_DIR    = Path(__file__).parent
@@ -1053,11 +1076,13 @@ def _declared_names_from_report(path: "str | None") -> "set[str] | None":
 
 _TARGET_REQUIRED = ("python", "os", "arch")
 _TARGET_FIELDS = ("python", "implementation", "abi", "os", "arch", "libc", "source", "evidence")
-_TARGET_OS = {"linux", "macos", "windows"}
-_TARGET_ARCH = {"x86_64", "x86", "arm64"}
-_TARGET_LIBC = {"glibc", "musl", "none"}
-_TARGET_IMPL = {"cp", "pp", "jy", "ip", "py"}
+_TARGET_OS = ("linux", "macos", "windows")
+_TARGET_ARCH = ("x86_64", "arm64", "x86")
+_TARGET_LIBC = ("glibc", "musl", "none")
+_TARGET_IMPL = ("cp", "pp", "jy", "ip", "py")
 _TARGET_SOURCE = {"user", "detected", "fallback"}
+TARGET_CHOICES = {"os": _TARGET_OS, "arch": _TARGET_ARCH, "libc": _TARGET_LIBC, "implementation": _TARGET_IMPL}
+_TARGET_FROM = ("profile",)
 
 
 def parse_target(raw, *, source: "str | None" = None) -> "dict | None":
@@ -1130,6 +1155,28 @@ def _recipe_of(conn) -> dict:
         return json.loads(row[0]) if row and row[0] else {}
     except (json.JSONDecodeError, TypeError):
         return {}
+
+
+def profile_target(profile) -> "dict | None":
+    candidate = Path(str(profile or ""))
+    if not profile or not candidate.is_file():
+        return None
+    try:
+        document = json.loads(candidate.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    root = document.get("rl-profile") if isinstance(document, dict) else None
+    configuration = root.get("configuration") if isinstance(root, dict) else None
+    target = configuration.get("target") if isinstance(configuration, dict) else None
+    if isinstance(target, dict) and any(value not in (None, "") for value in target.values()):
+        return dict(target)
+    return None
+
+
+def _configured_target(recipe: dict) -> "dict | None":
+    if recipe.get("targetFrom") == "profile":
+        return {"targetFrom": "profile"}
+    return recipe.get("target")
 
 
 def _stamp_target_miss_db(conn, manifest_id: str, target: "dict | None") -> None:
@@ -1363,6 +1410,7 @@ def cmd_target_flags(args) -> int:
     re-scan that must resolve the same artifacts the plan was built from, and `--target-json` for the
     FIRST scan of a run, which happens before any plan exists (the assessor pipes
     `find-manifests.py detect-target` straight in). Empty output when there is no target."""
+    target_from = None
     if args.target_json:
         try:
             target = parse_target(args.target_json)
@@ -1371,14 +1419,18 @@ def cmd_target_flags(args) -> int:
             return 2
     elif args.plan:
         conn = _open_db(Path(args.plan))
-        target = _recipe_of(conn).get("target")
+        recipe = _recipe_of(conn)
         conn.close()
+        target_from = recipe.get("targetFrom") if recipe.get("targetFrom") in _TARGET_FROM else None
+        if profile_target(getattr(args, "profile", None)):
+            target_from = "profile"
+        target = None if target_from else recipe.get("target")
     else:
         print("Error: pass --plan or --target-json", file=sys.stderr)
         return 2
     flags = target_flags(target)
     if getattr(args, "json", False):
-        print(json.dumps({"ok": True, "target": target, "flags": flags}))
+        print(json.dumps({"ok": True, "target": target, "flags": flags, "targetFrom": target_from}))
     else:
         print(" ".join(flags))
     return 0
@@ -1388,6 +1440,41 @@ def cmd_target_flags(args) -> int:
 # create helpers
 # ---------------------------------------------------------------------------
 
+AI_CODE_INTENT_KIND = "ai_code_intent"
+_AI_CODE_INTENT_REJECT_REASON = "Package rejected by AI code review"
+
+
+def _reported_list(value: object) -> list | None:
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else None
+
+
+def _reported_text(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _ai_code_intent_governance(verdict: str | None) -> list[dict]:
+    if verdict != "REJECT":
+        return []
+    return [{"status": "blocked", "kind": AI_CODE_INTENT_KIND, "reason": _AI_CODE_INTENT_REJECT_REASON}]
+
+
+def _governance_key(value: object) -> str:
+    return re.sub(r"published \d+ day", "published # day", str(value or ""))
+
+
+def _governance_entry_key(entry: dict) -> str:
+    return _governance_key(entry.get("kind") or entry.get("reason"))
+
+
+def _carry_governance_acceptance(previous: list, current: list) -> list:
+    accepted = {_governance_entry_key(g): g["acceptance"] for g in previous
+                if isinstance(g, dict) and g.get("acceptance")}
+    for g in current:
+        if g.get("status") == "blocked" and _governance_entry_key(g) in accepted:
+            g["acceptance"] = accepted[_governance_entry_key(g)]
+    return current
+
+
 def _build_packages(packages_raw: list, manifest_id: str) -> list:
     packages = []
     for pkg in packages_raw:
@@ -1396,34 +1483,39 @@ def _build_packages(packages_raw: list, manifest_id: str) -> list:
         recommendation = pkg_analysis.get("recommendation", "APPROVE")
         assessment_cats = pkg_analysis.get("assessment", {})
         policy_violations = pkg_analysis.get("policy", {}).get("violations", {})
+        scenarios = _reported_list(pkg.get("scenarios"))
 
         findings: list = []
 
         for cve_id, cve_data in pkg_analysis.get("vulnerabilities", {}).items():
             score = float(cve_data.get("cvss", {}).get("baseScore", 0))
             exploit = cve_data.get("exploit", [])
+            assessment = {
+                "status": "fail",
+                "cvss": {
+                    "version": int(cve_data.get("cvss", {}).get("version", 3)),
+                    "score":   round(score, 1),
+                    "vector":  None,
+                },
+                "exploit": exploit,
+                "reachability": {
+                    "state": "in_triage",
+                    "justification": None,
+                    "detail": "",
+                    "call_sites": [],
+                    "confidence": "heuristic",
+                    "taint_path": [],
+                },
+            }
+            affects = _reported_list(cve_data.get("affects"))
+            if affects is not None:
+                assessment["affects"] = affects
             findings.append({
                 "id": cve_id,
                 "type": "vulnerability",
-                "priority": _priority(exploit, score),
+                "priority": _vulnerability_priority(exploit, score, scenarios),
                 "label": cve_data.get("summary", ""),
-                "assessment": {
-                    "status": "fail",
-                    "cvss": {
-                        "version": int(cve_data.get("cvss", {}).get("version", 3)),
-                        "score":   round(score, 1),
-                        "vector":  None,
-                    },
-                    "exploit": exploit,
-                    "reachability": {
-                        "state": "in_triage",
-                        "justification": None,
-                        "detail": "",
-                        "call_sites": [],
-                        "confidence": "heuristic",
-                        "taint_path": [],
-                    },
-                },
+                "assessment": assessment,
                 "triage": None,
                 "remediation": None,
                 "investigation": None,
@@ -1486,10 +1578,11 @@ def _build_packages(packages_raw: list, manifest_id: str) -> list:
                     "timestamp": audit.get("timestamp"),
                 })
 
+        ai_code_intent = _reported_text(pkg_analysis.get("ai_code_intent"))
         governance = [
             {"status": g.get("status", ""), "reason": g.get("reason", "")}
             for g in (pkg_analysis.get("policy", {}).get("governance") or [])
-        ]
+        ] + _ai_code_intent_governance(ai_code_intent)
 
         policy_violations_raw = pkg_analysis.get("policy", {}).get("violations", {})
         policy_violations = {
@@ -1521,6 +1614,8 @@ def _build_packages(packages_raw: list, manifest_id: str) -> list:
             "safe_assessment": assessment_cats,
             "policy_violations": policy_violations,
             "indicators": indicators,
+            "scenarios": scenarios,
+            "ai_code_intent": ai_code_intent,
             "findings": findings,
         })
     return packages
@@ -1808,6 +1903,7 @@ def cmd_create(args) -> int:
 
     preserved_meta = {}
     carried_target = None
+    carried_from = None
     if getattr(args, "reset", False):
         if db_path.exists():
             old = sqlite3.connect(str(db_path))
@@ -1822,10 +1918,13 @@ def cmd_create(args) -> int:
                     preserved_meta["triage_scope"] = row[0]
                 row = old.execute("SELECT value FROM plan_meta WHERE key='recipe'").fetchone()
                 if row and row[0]:
-                    carried_target = (json.loads(row[0]) or {}).get("target")
+                    carried_recipe = json.loads(row[0]) or {}
+                    carried_target = carried_recipe.get("target")
+                    carried_from = carried_recipe.get("targetFrom")
             except (sqlite3.Error, json.JSONDecodeError):
                 preserved_meta = {}
                 carried_target = None
+                carried_from = None
             finally:
                 old.close()
         for p in (db_path, db_path.with_name(db_path.name + "-wal"), db_path.with_name(db_path.name + "-shm")):
@@ -1846,20 +1945,29 @@ def cmd_create(args) -> int:
         }
         if cli_target or carried_target:
             recipe["target"] = cli_target or carried_target
+        if carried_from in _TARGET_FROM and not cli_target:
+            recipe["targetFrom"] = carried_from
         conn.execute("INSERT INTO plan_meta VALUES ('recipe', ?)", (json.dumps(recipe),))
     elif derived_root is not None:
         conn.execute("INSERT OR REPLACE INTO plan_meta VALUES ('project', ?)", (str(derived_root),))
+    if getattr(args, "target_from", None) in _TARGET_FROM:
+        conn.execute("INSERT OR REPLACE INTO plan_meta VALUES ('recipe', ?)",
+                     (json.dumps({**_recipe_of(conn), "targetFrom": args.target_from}),))
 
-    conn.execute("INSERT OR IGNORE INTO manifests VALUES (?, ?, ?, ?, ?)",
+    conn.execute("INSERT OR IGNORE INTO manifests (id, file, report, assessed_at, source) VALUES (?, ?, ?, ?, ?)",
                  (manifest_id, manifest_file, report_path.name, scan_ts, source_manifest))
+    warnings = _reported_list(raw.get("report", {}).get("warnings")) or []
+    conn.execute("DELETE FROM manifest_warnings WHERE manifest_id=?", (manifest_id,))
+    conn.executemany("INSERT INTO manifest_warnings (manifest_id, text) VALUES (?, ?)",
+                     [(manifest_id, text) for text in warnings if text])
 
     for pkg in new_packages:
         conn.execute("""
             INSERT OR IGNORE INTO packages
             (manifest_id, purl, recommendation, effective_status, license, published,
              removed, quarantined, report_url, dependencies, governance, classifications, overrides,
-             safe_assessment, policy_violations, indicators, artifact)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             safe_assessment, policy_violations, indicators, artifact, scenarios, ai_code_intent)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """, (
             pkg["manifest_id"], pkg["purl"], pkg["recommendation"], pkg["effective_status"],
             pkg.get("license") or "", pkg.get("published"),
@@ -1873,6 +1981,8 @@ def cmd_create(args) -> int:
             json.dumps(pkg.get("policy_violations") or {}),
             json.dumps(pkg.get("indicators") or []),
             pkg.get("artifact") or "",
+            None if pkg.get("scenarios") is None else json.dumps(pkg["scenarios"]),
+            pkg.get("ai_code_intent"),
         ))
         for finding in pkg.get("findings", []):
             conn.execute("""
@@ -1886,9 +1996,12 @@ def cmd_create(args) -> int:
 
     _annotate_transitive_sources(conn)
     _stamp_provenance_db(conn, manifest_id, args.declared_report)
-    _stamp_target_miss_db(conn, manifest_id, _recipe_of(conn).get("target"))
+    _stamp_target_miss_db(conn, manifest_id, _configured_target(_recipe_of(conn)))
 
     profile_meta = dict(raw.get("profile") or {})
+    portal = bool(getattr(args, "portal", False))
+    if portal:
+        profile_meta["portal"] = True
     if args.profile:
         profile_path = Path(args.profile)
         if not profile_path.exists():
@@ -1897,9 +2010,12 @@ def cmd_create(args) -> int:
             try:
                 profile_doc = _load_json(profile_path)
                 inner = profile_doc.get("rl-profile") or profile_doc
-                profile_meta["path"] = str(profile_path)
-                profile_meta["content"] = inner
-                n_acc, has_tm = _sync_profile_meta(conn, inner)
+                if portal:
+                    n_acc, has_tm = _sync_acceptance_meta(conn, inner)
+                else:
+                    profile_meta["path"] = str(profile_path)
+                    profile_meta["content"] = inner
+                    n_acc, has_tm = _sync_profile_meta(conn, inner)
                 if n_acc:
                     print(f"Acceptance rules loaded from {profile_path}", file=sys.stderr)
                 if has_tm:
@@ -1939,7 +2055,8 @@ def cmd_refresh_package(args) -> int:
 
     conn = _open_db(db_path)
     old_row = conn.execute(
-        "SELECT purl, provenance FROM packages WHERE manifest_id=? AND (purl=? OR instr(purl,?)>0) LIMIT 1",
+        "SELECT purl, provenance, governance, scenarios, ai_code_intent FROM packages "
+        "WHERE manifest_id=? AND (purl=? OR instr(purl,?)>0) LIMIT 1",
         (args.manifest, args.purl, want_base)).fetchone()
     if old_row is None:
         conn.close()
@@ -1947,6 +2064,9 @@ def cmd_refresh_package(args) -> int:
         return 1
     old_purl = old_row["purl"]
     old_provenance = old_row["provenance"]
+    stored_scenarios = json.loads(old_row["scenarios"]) if old_row["scenarios"] else None
+    new_pkg = next(p for p in _build_packages([{**raw, "scenarios": stored_scenarios} for raw in raw_pkgs], args.manifest)
+                   if p["purl"] == new_pkg["purl"])
 
     preserved = {}
     for r in conn.execute(
@@ -1962,6 +2082,11 @@ def cmd_refresh_package(args) -> int:
     repo = (new_pkg.get("safe_assessment") or {}).get("repository") or {}
     still_unavailable = "unavailable" in (repo.get("label", "") or "").lower()
     new_purl = new_pkg["purl"]
+    ai_code_intent = new_pkg["ai_code_intent"] or old_row["ai_code_intent"]
+    governance = new_pkg["governance"]
+    if new_pkg["ai_code_intent"] is None:
+        governance = governance + _ai_code_intent_governance(ai_code_intent)
+    governance = _carry_governance_acceptance(json.loads(old_row["governance"] or "[]"), governance)
 
     conn.execute("DELETE FROM findings WHERE manifest_id=? AND purl=?", (args.manifest, old_purl))
     conn.execute("DELETE FROM packages WHERE manifest_id=? AND purl=?", (args.manifest, old_purl))
@@ -1969,21 +2094,23 @@ def cmd_refresh_package(args) -> int:
         INSERT INTO packages
         (manifest_id, purl, recommendation, effective_status, license, published,
          removed, quarantined, report_url, dependencies, governance, classifications, overrides,
-         safe_assessment, policy_violations, indicators, artifact)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         safe_assessment, policy_violations, indicators, artifact, scenarios, ai_code_intent)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     """, (
         args.manifest, new_purl, new_pkg["recommendation"], new_pkg["effective_status"],
         new_pkg.get("license") or "", new_pkg.get("published"),
         int(new_pkg.get("removed") or False), int(new_pkg.get("quarantined") or False),
         new_pkg.get("report_url") or "",
         json.dumps(new_pkg.get("dependencies") or []),
-        json.dumps(new_pkg.get("governance") or []),
+        json.dumps(governance),
         json.dumps(new_pkg.get("classifications") or []),
         json.dumps(new_pkg.get("overrides") or []),
         json.dumps(new_pkg.get("safe_assessment") or {}),
         json.dumps(new_pkg.get("policy_violations") or {}),
         json.dumps(new_pkg.get("indicators") or []),
         new_pkg.get("artifact") or "",
+        old_row["scenarios"],
+        ai_code_intent,
     ))
     carried = 0
     for f in new_pkg.get("findings", []):
@@ -2010,7 +2137,7 @@ def cmd_refresh_package(args) -> int:
                      (old_provenance, args.manifest, new_purl))
     else:
         _stamp_provenance_db(conn, args.manifest, args.declared_report)
-    _stamp_target_miss_db(conn, args.manifest, _recipe_of(conn).get("target"))
+    _stamp_target_miss_db(conn, args.manifest, _configured_target(_recipe_of(conn)))
     conn.commit()
     conn.close()
 
@@ -3008,6 +3135,32 @@ def cmd_triage(args) -> int:
 # remediate
 # ---------------------------------------------------------------------------
 
+def _package_develop_only(conn: sqlite3.Connection, manifest_id: str, purl: str) -> bool:
+    row = conn.execute("SELECT scenarios FROM packages WHERE manifest_id=? AND purl=?", (manifest_id, purl)).fetchone()
+    try:
+        return bool(row and row["scenarios"]) and _develop_only(json.loads(row["scenarios"]))
+    except ValueError:  # an unreadable column reads as not reported
+        return False
+
+
+def _apply_deferral(conn: sqlite3.Connection, manifest_id: str, row: sqlite3.Row, rem: dict,
+                    deferred: object, sets_status: bool) -> None:
+    if deferred is None:
+        if sets_status or rem.get("deferred") is None:
+            rem.pop("deferred", None)
+        return
+    if deferred not in REMEDIATE_DEFERRALS:
+        print(f"Error: invalid deferred '{deferred}' — must be one of: {sorted(REMEDIATE_DEFERRALS)}", file=sys.stderr)
+        sys.exit(1)
+    if (rem.get("status") != "skipped" or rem.get("action") != "none" or row["type"] != "vulnerability"
+            or not _package_develop_only(conn, manifest_id, row["purl"])):
+        print("Error: a develop_only deferral records status skipped and action none on a vulnerability "
+              "of a package whose scenarios is exactly [\"develop\"]", file=sys.stderr)
+        sys.exit(1)
+    rem["deferred"] = deferred
+    rem["summary"] = REMEDIATE_DEFERRALS[deferred]
+
+
 def cmd_remediate(args) -> int:
     if args.summary is None:
         print(
@@ -3075,6 +3228,7 @@ def cmd_remediate(args) -> int:
         rem["remediated_at"] = args.remediated_at
     if "remediated_at" not in rem:
         rem["remediated_at"] = _now_iso()
+    _apply_deferral(conn, args.manifest, row, rem, args.deferred, sets_status=True)
 
     conn.execute(
         "UPDATE findings SET remediation=? WHERE manifest_id=? AND purl=? AND id=?",
@@ -3132,8 +3286,8 @@ def cmd_accept_governance(args) -> int:
     """Stamp (or, with --clear, remove) an acceptance overlay on a package's *blocked* governance
     entries. A governance acceptance is OUR overlay (like a CVE acceptance) — recomputed at render,
     no re-scan: the report renders the block ACCEPTED and stops forcing REJECT. Governance is
-    package-level (not a finding), so this writes/removes `acceptance` on each blocked entry of the
-    package's governance list. --clear is the revert path (drops the overlay, restoring the block)."""
+    package-level (not a finding), so this writes/removes `acceptance` on its blocked entries (--entry
+    names them; unnamed never stamps an AI rejection). --clear is the revert path (drops the overlay)."""
     db_path = Path(args.plan)
     conn    = _open_db(db_path)
     if not args.clear and not (args.statement and args.author and args.reason):
@@ -3159,15 +3313,19 @@ def cmd_accept_governance(args) -> int:
 
     gov = json.loads(match["governance"]) if match["governance"] else []
     acc = {"statement": args.statement, "audit": audit}
+    wanted = {_governance_key(key) for key in args.entry} if args.entry else None
     n = 0
     for g in gov:
-        if g.get("status") == "blocked":
-            if args.clear:
-                if g.pop("acceptance", None) is not None:
-                    n += 1
-            else:
-                g["acceptance"] = acc
+        if g.get("status") != "blocked":
+            continue
+        if wanted is not None and _governance_entry_key(g) not in wanted:
+            continue
+        if args.clear:
+            if g.pop("acceptance", None) is not None:
                 n += 1
+        elif wanted is not None or g.get("kind") != AI_CODE_INTENT_KIND:
+            g["acceptance"] = acc
+            n += 1
     if n == 0:
         msg = ("no accepted governance entry to revert on"
                if args.clear else "no blocked governance entry on")
@@ -3187,7 +3345,7 @@ def cmd_accept_governance(args) -> int:
 # implement
 # ---------------------------------------------------------------------------
 
-IMPLEMENT_PACKAGE_STATUSES = frozenset({"applied", "not_applied", "review"})
+IMPLEMENT_PACKAGE_STATUSES = frozenset({"applied", "not_applied", "review", "deferred"})
 
 
 def _read_json_file(path: str, flag: str):
@@ -3395,6 +3553,7 @@ def cmd_remediate_batch(args) -> int:
                 rem[key] = value
         if "remediated_at" not in rem:
             rem["remediated_at"] = _now_iso()
+        _apply_deferral(conn, manifest_id, row, rem, data.get("deferred"), sets_status="status" in data)
         conn.execute(
             "UPDATE findings SET remediation=? WHERE manifest_id=? AND purl=? AND id=?",
             (json.dumps(rem), manifest_id, row["purl"], cve),
@@ -3539,9 +3698,12 @@ def cmd_export(args) -> int:
 
     meta = {row["key"]: row["value"] for row in conn.execute("SELECT key, value FROM plan_meta")}
 
+    warnings: dict = {}
+    for r in conn.execute("SELECT manifest_id, text FROM manifest_warnings ORDER BY rowid"):
+        warnings.setdefault(r["manifest_id"], []).append(r["text"])
     manifests = [
         {"id": r["id"], "file": r["file"], "report": r["report"], "assessed_at": r["assessed_at"],
-         "source": r["source"]}
+         "source": r["source"], "warnings": warnings.get(r["id"], [])}
         for r in conn.execute("SELECT id, file, report, assessed_at, source FROM manifests ORDER BY rowid")
     ]
 
@@ -3586,6 +3748,8 @@ def cmd_export(args) -> int:
             "provenance":       json.loads(pkg_row["provenance"]        or "null"),
             "artifact":         pkg_row["artifact"] or "",
             "target_miss":      None if pkg_row["target_miss"] is None else bool(pkg_row["target_miss"]),
+            "scenarios":        json.loads(pkg_row["scenarios"]) if pkg_row["scenarios"] else None,
+            "ai_code_intent":   pkg_row["ai_code_intent"],
             "findings":         findings,
         })
 
@@ -3663,6 +3827,7 @@ def cmd_drop_manifest(args) -> int:
     with conn:
         conn.execute("DELETE FROM findings WHERE manifest_id = ?", (mid,))
         conn.execute("DELETE FROM packages WHERE manifest_id = ?", (mid,))
+        conn.execute("DELETE FROM manifest_warnings WHERE manifest_id = ?", (mid,))
         conn.execute("DELETE FROM manifests WHERE id = ?", (mid,))
     print(f"Dropped manifest {mid} ({row['file']}) from {args.plan}")
     return 0
@@ -3694,11 +3859,7 @@ def _sync_profile_meta(conn, inner) -> "tuple[int, bool]":
     immediately, without a plan rebuild). Sets them to the profile's CURRENT values -- including an
     empty {} / "" when a rule or the model was removed -- so a removal is reflected too. Pure RELOAD:
     it never applies anything to findings (no stamping, no re-scan). Returns (acceptance_count, has_tm)."""
-    pol = (inner.get("configuration") or {}).get("policy") or {}
-    acceptance = pol.get("acceptance") or {}
-    modeling   = pol.get("modeling") or ""
-    conn.execute("INSERT OR REPLACE INTO plan_meta VALUES ('acceptance_rules', ?)", (json.dumps(acceptance),))
-    conn.execute("INSERT OR REPLACE INTO plan_meta VALUES ('threat_model', ?)",     (json.dumps(modeling),))
+    counts = _sync_acceptance_meta(conn, inner)
     row = conn.execute("SELECT value FROM plan_meta WHERE key='profile'").fetchone()
     profile_meta = (json.loads(row[0]) if row and row[0] else {})
     profile_meta["content"] = inner
@@ -3707,6 +3868,15 @@ def _sync_profile_meta(conn, inner) -> "tuple[int, bool]":
     if inner.get("info") is not None:
         profile_meta["info"] = inner["info"]
     conn.execute("INSERT OR REPLACE INTO plan_meta VALUES ('profile', ?)", (json.dumps(profile_meta),))
+    return counts
+
+
+def _sync_acceptance_meta(conn, inner) -> "tuple[int, bool]":
+    pol = (inner.get("configuration") or {}).get("policy") or {}
+    acceptance = pol.get("acceptance") or {}
+    modeling   = pol.get("modeling") or ""
+    conn.execute("INSERT OR REPLACE INTO plan_meta VALUES ('acceptance_rules', ?)", (json.dumps(acceptance),))
+    conn.execute("INSERT OR REPLACE INTO plan_meta VALUES ('threat_model', ?)",     (json.dumps(modeling),))
     return len(acceptance), bool(modeling)
 
 
@@ -3934,6 +4104,10 @@ def main() -> None:
                         "are the declared set that decides which lock entries are editable (lock vs transitive)")
     p.add_argument("--profile", default=None, metavar="PATH",
                    help="Path to rl-profile.json; the profile is recorded in the plan and its acceptance rules imported")
+    p.add_argument("--portal", action="store_true",
+                   help="The scan ran under the Spectra Assure Portal policy (no --profile): the reported profile is "
+                        "recorded marked portal, never a path or content; --profile then only imports its acceptance "
+                        "rules and threat model")
     p.add_argument("--check-deps", default=None, dest="check_deps", metavar="SCOPE",
                    help="The rl-protect scan scope used (e.g. 'release,develop'); recorded so a Suppress can re-scan identically")
     p.add_argument("--transitive-depth", default=None, dest="transitive_depth", type=int, metavar="N",
@@ -3944,6 +4118,10 @@ def main() -> None:
                         "python, os and arch are ALL required (a partial target silently selects the "
                         "host platform). Recorded in the recipe so every later scan resolves the same "
                         "artifacts; carried across a --reset when not re-supplied")
+    p.add_argument("--target-from", default=None, dest="target_from", choices=list(_TARGET_FROM),
+                   help="The scan ran under the profile's own configuration.target with no --target-* flags: "
+                        "recorded beside the recipe target (which stays as recorded), so target-flags --plan "
+                        "prints nothing and target_miss is stamped as under a configured target")
     p.add_argument("--reset", action="store_true",
                    help="Delete any existing plan before importing, so this run starts fresh. Pass on the "
                         "FIRST create of a re-scan to avoid accumulating stale rows from a prior scan; omit on "
@@ -4053,10 +4231,14 @@ def main() -> None:
                         help="Print a target as rl-protect scan flags (empty when untargeted) — from "
                              "--plan for a re-scan, or --target-json for the first scan of a run")
     p.add_argument("--plan", default=None, metavar="PATH",
-                   help="read the target from this plan's recipe (a re-scan)")
+                   help="read the target from this plan's recipe (a re-scan); prints nothing while the "
+                        "recipe's targetFrom is profile (the scan passes --profile and no --target-* flags)")
     p.add_argument("--target-json", default=None, dest="target_json", metavar="JSON",
                    help="assemble flags from a target object directly, e.g. the output of "
                         "`find-manifests.py detect-target` (no plan exists yet on a first scan)")
+    p.add_argument("--profile", default=None, metavar="PATH",
+                   help="(with --plan) the profile the scan passes; when it sets any configuration.target field "
+                        "nothing is printed, as under targetFrom profile")
     p.add_argument("--json", action="store_true", help="emit {target, flags} as JSON instead")
 
     p = subs.add_parser("triage", help="Record triage data for a finding")
@@ -4108,6 +4290,7 @@ def main() -> None:
     p.add_argument("--remediated-at", default=None, dest="remediated_at", metavar="ISO",
                    help="Preserve a re-applied record's original decision moment (restore paths); "
                         "omit for a fresh decision, which stamps now")
+    p.add_argument("--deferred", default=None, choices=sorted(REMEDIATE_DEFERRALS))
 
     p = subs.add_parser("revert", help="Revert a finding's accepted_risk overlay (clear the acceptance stamp) — render-only, no re-scan")
     p.add_argument("--plan", required=True, metavar="PATH")
@@ -4125,6 +4308,9 @@ def main() -> None:
     p.add_argument("--timestamp", default=None, help="Audit: ISO timestamp (defaults to now)")
     p.add_argument("--clear", action="store_true",
                    help="Revert: remove the acceptance overlay from the package's blocked governance entries")
+    p.add_argument("--entry", action="append", default=None, metavar="KEY",
+                   help="Only the blocked entry with this key (its kind, else its reason); repeatable. "
+                        "Without it every blocked entry except an AI code review rejection")
 
     p = subs.add_parser("implement", help="Record overall implementation result")
     p.add_argument("--plan", required=True, metavar="PATH")
@@ -4136,7 +4322,7 @@ def main() -> None:
     p.add_argument("--test-notes", default=None, dest="test_notes")
     p.add_argument("--packages-file", default=None, dest="packages_file", metavar="PATH",
                    help="JSON array of the run's package outcomes: {purl, manifest_id, name, old_version, "
-                        "new_version, status: applied|not_applied|review, findings, note, acceptance}")
+                        "new_version, status: applied|not_applied|review|deferred, findings, note, acceptance}")
     p.add_argument("--run-file", default=None, dest="run_file", metavar="PATH",
                    help="JSON object describing the run: {act, runtime, at, explored, rounds, recommended, "
                         "judged, applied, not_applied, review}")

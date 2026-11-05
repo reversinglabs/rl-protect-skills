@@ -1,6 +1,6 @@
 {
   "name": "rl-protect-run-report",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Opens the interactive HTML security report and connects its action buttons to Claude Code. Regenerates the report, starts the local bridge, launches the report in the browser, and runs a watch loop that processes Triage / Suppress / Accept / Fix clicks automatically. Requires rl-appsec-agent.",
   "author": {
     "name": "ReversingLabs",

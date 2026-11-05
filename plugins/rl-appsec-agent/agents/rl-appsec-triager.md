@@ -121,10 +121,14 @@ Findings with non-null `transitive_sources` are fully resolved by this step — 
 
 **Before splitting into buckets:** also skip any remaining finding where `exploit` contains `"TRIAGED"` — these are additional rl-protect-attributed findings that were not caught by the transitive_sources annotation. Do not triage them.
 
+**`affects` (rl-protect 1.2.0) is attribution, not a verdict.** The full finding (`plan.py finding`) may carry `assessment.affects`: a list naming the components the CVE applies to. A `pkg:` purl other than the finding's own package is rl-protect's explicit roll-up attribution — treat the finding exactly as any rolled-up transitive finding: `CONFIRMED`, unless the named component's installed version lies outside every affected range (`FALSE_POSITIVE`, per the verdict reference). The literal `non-manifest-component` appears on nearly every CVE, a package's own included; it is not evidence of anything — never cite it in a verdict, a justification or a note.
+
 Split the remaining (`transitive_sources == null`, no `TRIAGED` flag) results into two buckets by `priority`:
 
 - **Lookup bucket** (`priority <= 1`): rl-protect assigned these a high priority because they carry a MANDATE, EXISTS, or MALWARE exploit flag, or have CVSS ≥ 9.0. Verify each one against external sources — proceed to Steps 2 and 3.
 - **Fast bucket** (`priority >= 2`): lower-severity findings. rl-protect's assessment is authoritative at this level — batch-triage these in Step 4 without any external calls.
+
+A package rl-protect found **only through development dependencies** (its `scenarios` in `plan.py export` is exactly `["develop"]`) is not deployed, so `plan.py` already raises each of its vulnerabilities to at least priority 2 and they arrive in the fast bucket. Do not promote them back into the lookup bucket for their exploit flags or CVSS alone; the targeted-scope override below still applies to a package the invocation names.
 
 **Targeted-scope override — a package-scoped triage escalates its fast-bucket findings to full reachability.** The fast-bucket shortcut exists to keep a *whole-project* run cheap. But when the invocation is **scoped to a specific package** (the "triage all findings for `<pkg>`" / `--purl` case in the scope table above — e.g. a report **package-level Triage** click), the user has deliberately singled out that package and expects depth, not a heuristic. So for the scoped package(s), do **not** let a fast-bucket finding settle for a heuristic `exploitable`: any `priority >= 2` finding whose reachability is `in_triage` or would be marked `exploitable` (package imported and used) is **promoted into Steps 2–3** just like a lookup-bucket finding. Run Step 3's function-level reachability, and when **opengrep is available** run `taint-check.py` — so the verdict lands evidence-backed (`taint_confirmed` `exploitable` with a `taint_path`, or `not_affected` with a concrete justification; the no-tainted-flow outcome stays `heuristic` — see Step 3) instead of the conservative import-based guess. This escalation applies **only** under a package/CVE-scoped invocation; an unscoped `triage` / `triage all` keeps the fast-bucket shortcut. (Findings the scoped package would mark `not_affected` for non-taint reasons — component-check `component_fixed`, `component_not_present` — are still resolved by those cheaper checks first; only would-be-`exploitable` findings need the taint promotion.)
 
@@ -525,20 +529,27 @@ Governance blocks (freshness gate, license/governance rejects) are **package-lev
    python {plan.py} export --plan {plan_path}
    # analysis.packages[] -> for each, governance[] entries with status "blocked" carry a `reason`
    # (e.g. "Version published 1 day(s) ago"). An already-accepted entry has an `acceptance` field — skip it.
+   # An AI code review rejection is an entry with kind "ai_code_intent" and the reason
+   # "Package rejected by AI code review".
    ```
 
-2. For each blocked, not-yet-accepted governance entry, reason — same conservative matching as Step 6 — whether an enabled `governance` statement specifically covers it (use the block's `reason` and the package name/ecosystem as evidence; a "fresh dev tooling" statement does not cover a copyleft-license block).
+   Each entry has a **key**: its `kind` when present, else its `reason` verbatim. The day count in a release-age reason does not matter: "Version published 1 day(s) ago" and "Version published 3 day(s) ago" are the same key.
 
-3. For each match, apply it (governance is package-level → one call per matching package, accepting all its blocked entries):
+2. For each blocked, not-yet-accepted governance entry, reason — same conservative matching as Step 6 — whether an enabled `governance` statement specifically covers it (use the block's `reason` and the package name/ecosystem as evidence; a "fresh dev tooling" statement does not cover a copyleft-license block). When the statement carries an `entries` list, it covers exactly the entries whose key is in that list and nothing else. An AI code review rejection is covered only by a statement whose `entries` names `ai_code_intent` — never by a statement without `entries`, whatever its text says.
+
+3. For each matching package and statement, apply it in one call, naming every entry that statement covers by its key (an entry you do not name is left blocked; entries covered by different statements take separate calls, so each carries its own statement and audit):
 
    ```bash
    python {plan.py} accept-governance \
        --plan {plan_path} --manifest {manifest_id} --purl {purl} \
+       --entry "{key}" [--entry "{key}" ...] \
        --statement "{verbatim statement text from profile}" \
        --author {audit.author} --reason "{audit.reason}"
    ```
 
-   This is a render-time overlay (no re-scan): the report will render the block ACCEPTED and stop forcing REJECT. If no governance statement matches, skip.
+   Always pass `--entry`: without it the command accepts every blocked entry except an AI code review rejection, which it accepts only by name. This is a render-time overlay (no re-scan): the report will render the named blocks ACCEPTED and stop forcing REJECT once none is left open. If no governance statement matches, skip.
+
+   A scan warning (for example a package declared private that resolves on the public registry) is not a governance entry: it blocks nothing and there is nothing to accept.
 
 ---
 

@@ -18,6 +18,7 @@ Tasks:
     governance          Show governance allow/block decisions.
     dependencies        List direct dependencies and their scan status.
     errors              List packages that could not be scanned.
+    warnings            List the scan's warnings (e.g. dependency confusion).
 
 Options:
     --package <purl>    Filter output to a specific package PURL substring match.
@@ -88,6 +89,31 @@ def get_packages(report: dict) -> list:
 
 def get_errors(report: dict) -> list:
     return report.get("analysis", {}).get("report", {}).get("errors", [])
+
+
+def get_warnings(report: dict) -> list:
+    warnings = report.get("analysis", {}).get("report", {}).get("warnings")
+    return [w for w in warnings if isinstance(w, str) and w] if isinstance(warnings, list) else []
+
+
+def package_scenarios(pkg: dict) -> list | None:
+    scenarios = pkg.get("scenarios")
+    return [s for s in scenarios if isinstance(s, str)] if isinstance(scenarios, list) else None
+
+
+def affected_components(vuln: dict) -> list:
+    affects = vuln.get("affects")
+    return [a for a in affects if isinstance(a, str) and a.startswith("pkg:")] if isinstance(affects, list) else []
+
+
+AI_CODE_REVIEW_REJECT = "Package rejected by AI code review"
+
+
+def governance_entries(analysis: dict) -> list:
+    entries = list(analysis.get("policy", {}).get("governance", []) or [])
+    if analysis.get("ai_code_intent") == "REJECT":
+        entries.append({"status": "blocked", "reason": AI_CODE_REVIEW_REJECT, "kind": "ai_code_intent"})
+    return entries
 
 
 def filter_packages(packages: list, purl_filter: str) -> list:
@@ -285,6 +311,9 @@ def task_vulnerabilities(packages: list) -> int:
         first_out = False
 
         print(pkg_header(purl, rec))
+        scenarios = package_scenarios(pkg)
+        if scenarios:
+            print(f"  Scope: {', '.join(scenarios)}")
 
         rows = []
         for cve_id, vuln in active_vulns.items():
@@ -294,6 +323,10 @@ def task_vulnerabilities(packages: list) -> int:
         for line in render_table(["CVE / GHSA", "CVSS", "Exploit flags", "Summary"], rows,
                                   col_max_widths=[None, None, None, 60]):
             print(line)
+        for cve_id, vuln in active_vulns.items():
+            components = affected_components(vuln)
+            if components:
+                print(f"  {cve_id} affects {', '.join(components)}")
 
         if ov:
             audit  = ov.get("audit", {})
@@ -389,7 +422,7 @@ def task_malware(packages: list) -> int:
         assessment      = analysis.get("assessment", {})
         malware_a       = assessment.get("malware", {})
         tampering_a     = assessment.get("tampering", {})
-        governance      = analysis.get("policy", {}).get("governance", [])
+        governance      = governance_entries(analysis)
         blocks          = [g for g in governance if g.get("status") == "blocked"]
         flagged         = [c for c in classifications if c.get("status") in ("Malicious", "Suspicious")]
         if rec == "REJECT":
@@ -528,7 +561,7 @@ def task_governance(packages: list) -> int:
         purl       = pkg.get("purl", "unknown")
         analysis   = pkg.get("analysis", {})
         rec        = analysis.get("recommendation", "—")
-        governance = analysis.get("policy", {}).get("governance", [])
+        governance = governance_entries(analysis)
         if rec == "REJECT":
             any_reject = True
         if not governance:
@@ -638,6 +671,17 @@ def task_errors(report: dict) -> int:
     return 0
 
 
+def task_warnings(report: dict) -> int:
+    warnings = get_warnings(report)
+    if not warnings:
+        print("No scan warnings found.")
+        return 0
+
+    for line in render_table(["Warning"], [[w] for w in warnings], col_max_widths=[100]):
+        print(line)
+    return 0
+
+
 # ---------------------------------------------------------------------------
 # JSON output functions
 # ---------------------------------------------------------------------------
@@ -660,22 +704,27 @@ def task_vulnerabilities_json(packages: list) -> dict:
             continue
         ov_entry = analysis.get("assessment", {}).get("vulnerabilities", {})
         ov = meaningful_override(ov_entry)
+        vuln_rows = []
+        for cve_id, vuln in active_vulns.items():
+            vuln_row = {
+                "id": cve_id,
+                "cvss": vuln.get("cvss", {}).get("baseScore", 0.0),
+                "cvss_label": cvss_label(vuln.get("cvss", {}).get("baseScore", 0.0)),
+                "exploit_flags": vuln.get("exploit", []),
+                "summary": vuln.get("summary", ""),
+            }
+            if affected_components(vuln):
+                vuln_row["affects"] = affected_components(vuln)
+            vuln_rows.append(vuln_row)
         pkg_data = {
             "purl": purl,
             "recommendation": rec,
             "report_url": report_url,
-            "vulnerabilities": [
-                {
-                    "id": cve_id,
-                    "cvss": vuln.get("cvss", {}).get("baseScore", 0.0),
-                    "cvss_label": cvss_label(vuln.get("cvss", {}).get("baseScore", 0.0)),
-                    "exploit_flags": vuln.get("exploit", []),
-                    "summary": vuln.get("summary", ""),
-                }
-                for cve_id, vuln in active_vulns.items()
-            ],
+            "vulnerabilities": vuln_rows,
             "override": None,
         }
+        if package_scenarios(pkg) is not None:
+            pkg_data["scenarios"] = package_scenarios(pkg)
         if ov:
             audit = ov.get("audit", {})
             pkg_data["override"] = {
@@ -740,7 +789,7 @@ def task_malware_json(packages: list) -> dict:
         assessment = analysis.get("assessment", {})
         malware_a = assessment.get("malware", {})
         tampering_a = assessment.get("tampering", {})
-        governance = analysis.get("policy", {}).get("governance", [])
+        governance = governance_entries(analysis)
         blocks = [g for g in governance if g.get("status") == "blocked"]
         flagged = [c for c in classifications if c.get("status") in ("Malicious", "Suspicious")]
         if rec == "REJECT":
@@ -830,7 +879,7 @@ def task_governance_json(packages: list) -> dict:
         purl = pkg.get("purl", "unknown")
         analysis = pkg.get("analysis", {})
         rec = analysis.get("recommendation", "—")
-        governance = analysis.get("policy", {}).get("governance", [])
+        governance = governance_entries(analysis)
         if rec == "REJECT":
             any_reject = True
         if not governance:
@@ -839,7 +888,8 @@ def task_governance_json(packages: list) -> dict:
             "purl": purl,
             "recommendation": rec,
             "decisions": [
-                {"status": g.get("status", ""), "reason": g.get("reason", ""), "author": g.get("author", ""), "date": format_date(g.get("timestamp", ""))}
+                {"status": g.get("status", ""), "reason": g.get("reason", ""), "author": g.get("author", ""), "date": format_date(g.get("timestamp", "")),
+                 **({"kind": g["kind"]} if "kind" in g else {})}
                 for g in governance
             ],
         }
@@ -911,6 +961,10 @@ def task_dependencies_json(packages: list) -> dict:
     return result
 
 
+def task_warnings_json(report: dict) -> dict:
+    return {"task": "warnings", "exit_code": 0, "warnings": get_warnings(report)}
+
+
 def task_errors_json(report: dict) -> dict:
     errors = get_errors(report)
     return {
@@ -974,8 +1028,14 @@ def main():
         code = task_errors(report)
         sys.exit(0 if no_error_code else code)
 
+    if task == "warnings":
+        if json_output:
+            print(json.dumps(task_warnings_json(report), indent=2))
+            sys.exit(0)
+        sys.exit(task_warnings(report))
+
     if task not in TASKS:
-        print(f"Error: unknown task '{task}'. Valid tasks: {', '.join(TASKS)}", file=sys.stderr)
+        print(f"Error: unknown task '{task}'. Valid tasks: {', '.join([*TASKS, 'errors', 'warnings'])}", file=sys.stderr)
         sys.exit(2)
 
     packages = get_packages(report)

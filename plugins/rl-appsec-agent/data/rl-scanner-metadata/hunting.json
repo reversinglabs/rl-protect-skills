@@ -2072,6 +2072,47 @@
             ]
         }
     },
+    "TH16132": {
+        "quality": {
+            "blocker": "pass",
+            "effort": "high",
+            "enabled": true,
+            "priority": 1,
+            "rl-level": null,
+            "severity": "high",
+            "offline": true,
+            "flags": null
+        },
+        "assessment": {
+            "category": "tampering",
+            "status": "pass",
+            "localization": []
+        },
+        "policy": {
+            "category": "hunting",
+            "localization": [
+                {
+                    "label": "Detected presence of software components that contain an unusual sequence of special Unicode characters.",
+                    "description": "Unicode is a text encoding standard designed to support the use of text written in all of the major languages and writing systems. Beyond visible letters and symbols, the standard defines many special characters that have no visual representation of their own, such as zero-width characters, variation selectors, bidirectional text controls, and code points reserved for private use. Because most code editors, review tools, and diff viewers display these characters as blank space or omit them entirely, they can be used to hide content in plain sight. Malicious actors abuse this behavior to conceal encoded payloads inside seemingly empty strings, in an attempt to evade manual code review and security tooling. Long or unusual sequences of these characters are rarely found in legitimate code, and often indicate that data was deliberately encoded into invisible text. While presence of special Unicode characters does not imply malicious intent, all of its uses in a software package should be documented and approved. One example of acceptable use for these special characters is in script files that parse, validate, and transform Unicode-encoded text.",
+                    "language": "en-US",
+                    "steps": [
+                        {
+                            "content": "Investigate reported detections as indicators of software tampering.",
+                            "type": "investigate"
+                        },
+                        {
+                            "content": "Consult Mitre ATT&CK documentation: T1027.018 - Obfuscated Files or Information: Invisible Unicode.",
+                            "type": "consult"
+                        },
+                        {
+                            "content": "Consult publicly available materials on the GlassWorm malware.",
+                            "type": "consult"
+                        }
+                    ]
+                }
+            ]
+        }
+    },
     "TH16501": {
         "quality": {
             "blocker": "pass",
@@ -2457,6 +2498,56 @@
                 {
                     "label": "Detected presence of package manifests that can access sensitive system files.",
                     "description": "Many popular programming languages use standardized software packaging formats to distribute reusable code components. Software packages are built from instructions written within package manifests that act as blueprints for package assembly. A package manifest declares the most important software properties, such as the package name, its authors and license, external dependencies, and various actions that may occur during the package lifecycle. Actions defined within the package manifest are executed automatically by the package manager during events such as package installation, compilation, testing, or on package removal. It is unusual for a package manifest to execute commands that can collect sensitive system files. Attackers often abuse package manifests to run commands that collect authentication details such as tokens and credentials, private keys, environment files, and other secrets that could help them gain unauthorized access to the system on which their malicious code was installed.",
+                    "language": "en-US",
+                    "steps": [
+                        {
+                            "content": "Investigate reported detections.",
+                            "type": "investigate"
+                        },
+                        {
+                            "content": "If the software intent does not relate to the reported behavior, investigate your build and release environment for software supply chain compromise.",
+                            "type": "investigate"
+                        },
+                        {
+                            "content": "You should delay the software release until the investigation is completed, or until the issue is risk accepted.",
+                            "type": "stop"
+                        },
+                        {
+                            "content": "Consider rewriting the package manifest without using the marked behaviors.",
+                            "type": "fix"
+                        }
+                    ]
+                }
+            ]
+        }
+    },
+    "TH16510": {
+        "quality": {
+            "blocker": "fail",
+            "effort": "high",
+            "enabled": true,
+            "priority": 0,
+            "rl-level": 1,
+            "severity": "high",
+            "offline": true,
+            "flags": null
+        },
+        "assessment": {
+            "category": "tampering",
+            "status": "fail",
+            "localization": [
+                {
+                    "label": "dangerous package manifests",
+                    "language": "en-US"
+                }
+            ]
+        },
+        "policy": {
+            "category": "hunting",
+            "localization": [
+                {
+                    "label": "Detected presence of package manifests that declare the package as a dual-use security tool.",
+                    "description": "Many popular programming languages use standardized software packaging formats to distribute reusable code components. Software packages are built from instructions written within package manifests that act as blueprints for package assembly. A package manifest declares the most important software properties, such as the package name, its authors and license, external dependencies, and descriptive metadata such as the package summary, keywords, and classifiers. This metadata can declare the package as a dual-use security tool, such as a penetration testing utility, an exploitation framework, a credential recovery tool, or a remote administration tool. While such tools have legitimate uses in security research and testing, their capabilities overlap with those used by attackers, and they are rarely appropriate in software intended for production use. Attackers also often describe their malicious packages as security tools, or as software intended for educational or research purposes, in an attempt to justify suspicious behaviors and avoid removal from public package registries. Presence of dual-use security tools in a software package should be investigated, documented, and approved.",
                     "language": "en-US",
                     "steps": [
                         {
@@ -6296,6 +6387,60 @@
                 {
                     "label": "Detected indicators of tampering that resemble the CanisterWorm supply chain attack.",
                     "description": "Publicly disclosed software supply chain compromises can be modeled through their unique set of indicators of tampering. These indicators form a heuristic signature that evaluates during differential analysis, ensuring no similar supply chain attack has affected a software package. Through inspection of changes in behaviors over subsequent versions, a match was made with the indicators of tampering that resemble the malware traits found in packages that were infected by the CanisterWorm. Malicious actors are known to re-use the attack patterns that were successful in the past. Some malicious actors are also known to emulate other attackers with the intent to misdirect incident responders. Therefore, having a positive tampering match is not sufficient for attack attribution. It is highly likely that the software package was tampered with by a malicious actor or a rogue insider.",
+                    "language": "en-US",
+                    "steps": [
+                        {
+                            "content": "Investigate reported detections.",
+                            "type": "investigate"
+                        },
+                        {
+                            "content": "Consult Mitre ATT&CK documentation: T1195.001 - Compromise Software Dependencies and Development Tools.",
+                            "type": "consult"
+                        },
+                        {
+                            "content": "Investigate your build and release environment for software supply chain compromise.",
+                            "type": "investigate"
+                        },
+                        {
+                            "content": "Consider hiring an external incident response team to assist with finding the root cause of the compromise.",
+                            "type": "investigate"
+                        },
+                        {
+                            "content": "You should delay the software release until the investigation is completed, and the detection is verified.",
+                            "type": "stop"
+                        }
+                    ]
+                }
+            ]
+        }
+    },
+    "TH20118": {
+        "quality": {
+            "blocker": "fail",
+            "effort": "high",
+            "enabled": true,
+            "priority": 0,
+            "rl-level": 1,
+            "severity": "high",
+            "offline": true,
+            "flags": null
+        },
+        "assessment": {
+            "category": "tampering",
+            "status": "fail",
+            "localization": [
+                {
+                    "label": "indicators of tampering found",
+                    "language": "en-US"
+                }
+            ]
+        },
+        "policy": {
+            "category": "diff-hunting",
+            "localization": [
+                {
+                    "label": "Detected indicators of tampering that resemble the GlassWorm supply chain attack.",
+                    "description": "Publicly disclosed software supply chain compromises can be modeled through their unique set of indicators of tampering. These indicators form a heuristic signature that evaluates during differential analysis, ensuring no similar supply chain attack has affected a software package. Through inspection of changes in behaviors over subsequent versions, a match was made with the indicators of tampering that resemble the malware traits found in packages that were infected by the GlassWorm. Malicious actors are known to re-use the attack patterns that were successful in the past. Some malicious actors are also known to emulate other attackers with the intent to misdirect incident responders. Therefore, having a positive tampering match is not sufficient for attack attribution. It is highly likely that the software package was tampered with by a malicious actor or a rogue insider.",
                     "language": "en-US",
                     "steps": [
                         {

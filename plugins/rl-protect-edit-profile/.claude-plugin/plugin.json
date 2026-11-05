@@ -1,6 +1,6 @@
 {
   "name": "rl-protect-edit-profile",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Creates and modifies rl-protect scanning profiles. Use when configuring assessment severity levels, adding governance allow/block rules, or managing policy overrides.",
   "author": {
     "name": "ReversingLabs",

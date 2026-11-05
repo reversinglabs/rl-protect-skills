@@ -32,6 +32,7 @@ import datetime
 import json
 import os
 import sys
+import urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -44,7 +45,7 @@ import bridge      # noqa: E402
 # instead of the full `configuration.policy.governance.community.min_version_age`.
 _POLICY_KEYS = {
     "min_catalogue", "rl_scan_level", "rl_auto_approval",
-    "assessments", "governance", "acceptance", "overrides", "modeling",
+    "assessments", "governance", "acceptance", "overrides", "modeling", "ai_code_intent",
 }
 
 
@@ -70,6 +71,11 @@ def _load_source(args) -> dict:
         if rec and isinstance(rec.get("profile"), dict):
             return _unwrap(rec["profile"])
         # no draft on the action -> fall through to the on-disk profile
+    if args.base:
+        try:
+            return bridge.fork_base(args.base, bridge.project_dir())
+        except ValueError as exc:
+            raise SystemExit(str(exc))
     p = bridge.profile_path(args.profile)
     if p.exists():
         return _unwrap(_read_json(p))
@@ -207,18 +213,38 @@ def _do_drop_acceptance(inner, args) -> str:
 
 
 def _do_override(inner, args) -> str:
-    _policy(inner).setdefault("overrides", {})[args.code] = {
+    overrides = _policy(inner).setdefault("overrides", {})
+    patterns = validator.merged_patterns(overrides.get(args.code), args.pattern)
+    overrides[args.code] = {
         "enabled": bool(args.enabled),
         "blocker": args.blocker,
         "apply_to": ["any"],
         "audit": _audit(args.author, args.reason),
+        **({"patterns": patterns} if patterns else {}),
     }
     state = "enabled" if args.enabled else "disabled"
     return f"Set override **{args.code}** ({state}, blocker {args.blocker})."
 
 
+def _purl_key(pattern) -> str:
+    return urllib.parse.unquote(str(pattern)).split("?", 1)[0]
+
+
+def _unscoped(patterns, removed) -> list:
+    exact = {_purl_key(p) for p in removed}
+    return [p for p in patterns if _purl_key(p) not in exact]
+
+
 def _do_drop_override(inner, args) -> str:
-    existed = _policy(inner).get("overrides", {}).pop(args.code, None) is not None
+    overrides = _policy(inner).get("overrides", {})
+    existing = overrides.get(args.code)
+    if args.pattern and isinstance(existing, dict) and existing.get("patterns"):
+        kept = _unscoped(existing["patterns"], args.pattern)
+        if kept:
+            removed = len(existing["patterns"]) - len(kept)
+            existing["patterns"] = kept
+            return f"Removed {removed} package pattern(s) from override **{args.code}**."
+    existed = overrides.pop(args.code, None) is not None
     return f"Removed override **{args.code}**." if existed else f"Override {args.code} was not present."
 
 
@@ -272,6 +298,7 @@ def _build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--from-action", help="pull the editor's live draft from this queued action id")
     common.add_argument("--profile", help="profile file to read/write (default: the project's rl-profile.json)")
+    common.add_argument("--base", help="the folder's profile choice the edit starts from (minimum/baseline/hardened, portal, folder, or an absolute profile path)")
     common.add_argument("--answer", metavar="ID", help="answer this bridge ask with {summary, applied} so the editor reloads")
     common.add_argument("--summary", help="override the auto-generated summary shown to the user")
     common.add_argument("--author", default=os.environ.get("RL_PROFILE_AUTHOR", "profile-editor"),
@@ -298,17 +325,19 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--blocker", default="fail", choices=["pass", "fail"])
     p.add_argument("--reason", required=True)
     p.add_argument("--enabled", action="store_true", help="keep the policy enabled (default: disable its blocker)")
+    p.add_argument("--pattern", action="append", default=[], help="scope the override to this package URL; repeatable")
 
     p = sub.add_parser("drop-override", parents=[common], help="remove a policy override")
     p.add_argument("--code", required=True)
+    p.add_argument("--pattern", action="append", default=[], help="remove only this package URL from the override's scope; repeatable")
 
     p = sub.add_parser("govern-add", parents=[common], help="add a governance allow/block rule")
-    p.add_argument("--list", required=True, choices=["allow", "block"])
+    p.add_argument("--list", required=True, choices=["allow", "block", "private"])
     p.add_argument("--pattern", required=True, help="package URL, e.g. pkg:pypi/requests@*")
     p.add_argument("--comment", help="audit reason/comment")
 
     p = sub.add_parser("govern-remove", parents=[common], help="remove a governance allow/block rule")
-    p.add_argument("--list", required=True, choices=["allow", "block"])
+    p.add_argument("--list", required=True, choices=["allow", "block", "private"])
     p.add_argument("--pattern", required=True)
 
     p = sub.add_parser("model-set", parents=[common], help="set the project threat model (free-text prose)")
