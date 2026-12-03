@@ -1335,6 +1335,13 @@ class _BridgeHTTPHandler(BaseHTTPRequestHandler):
                 return
             n = 0
             for r in load_state().values():
+                # The batch's `rescan:<batch>` tracker is not a task, and only the application
+                # that runs the batch writes it: after a Stop it still re-scans what already ran,
+                # or settles the tracker failed "Stopped by user" when nothing did. Cancelling it
+                # here left "cancelled", which the plan bar reads as a re-scan still running, so
+                # the plan never ended (LOCAL PATCH - upstream rl-protect-skills cancels it).
+                if r.get("action") == "rescan":
+                    continue
                 if r.get("batch") == batch and r.get("status") == "pending":
                     resolve_event(r["id"], "cancelled", "cancelled by user")
                     n += 1

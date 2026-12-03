@@ -34,6 +34,8 @@ The ecosystem determines where installed packages live and what import patterns 
 | `package.json` | npm (Node.js) | `.js` `.mjs` `.cjs` `.ts` `.tsx` |
 | `requirements.txt` / `pyproject.toml` / `setup.cfg` | PyPI (Python) | `.py` |
 | `Gemfile` | RubyGems | `.rb` |
+| `pom.xml` | Maven (JVM) | `.java` `.kt` `.scala` `.groovy` |
+| `packages.config` | NuGet (.NET) | `.cs` `.vb` `.fs` |
 
 ---
 
@@ -109,6 +111,20 @@ GEM_HOME=$(gem env gemdir 2>/dev/null)
     --root "$GEM_HOME" --no-error-code
 ```
 
+**Maven** — the local repository, `{group path}` being the groupId with `.` as `/`. It holds the `.jar` unextracted, so only a whole-file hash can match; the version folder existing means the package is installed:
+```bash
+python {find_malicious_files} --plan {plan_path} --package {purl} \
+    --root ~/.m2/repository/{group path}/{artifact}/{version} --no-error-code
+```
+
+**NuGet** — the solution's `packages/` folder (beside `packages.config` or one level up; `{Id}` cased as in `packages.config`) and the global package cache (`{id}` lowercased):
+```bash
+python {find_malicious_files} --plan {plan_path} --package {purl} \
+    --root {solution_dir}/packages/{Id}.{version} --no-error-code
+python {find_malicious_files} --plan {plan_path} --package {purl} \
+    --root ~/.nuget/packages/{id}/{version} --no-error-code
+```
+
 If any matches are found in either search, record each match as a `--infected-file "PATH|sha256:HASH"` entry — read the FILE and SHA256 columns from the script output and combine them as `"path|sha256:hashvalue"`. If the SHA256 column shows a non-sha256 algorithm instead, pass only the path without a hash suffix. Treat the finding as significantly more severe.
 
 ### 2b — Extract behavioral indicators
@@ -154,6 +170,19 @@ Note: `importlib.import_module('{name}')` and `__import__('{name}')` are not cau
 require '{name}'
 require "{name}"
 ```
+
+**Maven (JVM)** — glob `**/*.{java,kt,scala,groovy}`; code imports Java packages, which usually start with the groupId:
+```
+import {group}.
+```
+
+**NuGet (.NET)** — glob `**/*.{cs,vb,fs}`; the namespace usually equals the package id:
+```
+using {Id}
+Imports {Id}
+open {Id}
+```
+When the Java package or namespace does not follow the group or id, note the uncertainty in `--notes`.
 
 Record every `file:line` where the project imports or calls into the malicious package. Record the path **relative to the project root** (the manifest's directory) — e.g. `src/install.py:12`, not the absolute `/home/user/proj/src/install.py:12` the Grep tool prints. This matches the triager's convention and how the report displays call sites; strip the project-root prefix before passing `--call-site`.
 

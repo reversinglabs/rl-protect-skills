@@ -32,6 +32,16 @@ from urllib.parse import quote, unquote
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    import cvss_calc  # noqa: E402  (shared CVSS math + environmental re-score rules)
+except ImportError:  # pragma: no cover - a vendored copy without the module gets no re-score
+    cvss_calc = None
+
+# The project's threat model (analysis.threat_model), set per build by render_report /
+# render_package_card; the environmental re-score re-checks its quotes against it.
+_THREAT_MODEL: str = ""
+
 # ---------------------------------------------------------------------------
 # CSS
 # ---------------------------------------------------------------------------
@@ -105,7 +115,7 @@ html:has(body.rl-planning){scrollbar-gutter:auto}
 .badge .rl-ico{vertical-align:-3px}
 .pkg-table .rl-dot{vertical-align:-1px}
 .callout-title .rl-ico,.pkg-meta .rl-ico,.callout-inv .rl-ico{vertical-align:-3px}
-.dep-chain .rl-ico,.cvd-ver-arrow .rl-ico{vertical-align:-2px}
+.dep-chain .rl-ico{vertical-align:-2px}
 .pipeline-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 16px;background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:20px;font-size:.88rem}
 .stage{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;flex:1;min-width:0;text-align:center}
 .stage-label{font-weight:600}
@@ -907,12 +917,14 @@ body:not(.rl-online) .reach-kapply{display:none}
 .finding-desc{font-size:.87rem;color:var(--text);margin:0 0 12px;padding:6px 12px 6px 10px;border-left:3px solid var(--border);line-height:1.5}
 .finding-rem{font-size:.87rem;margin-top:12px;padding-top:10px;border-top:1px solid var(--border)}
 .finding-blocker{font-size:.84rem;color:var(--sev-c-text);margin-top:6px;padding:6px 10px;background:var(--sev-c-bg);border-radius:6px;border:1px solid var(--sev-c-bdr)}
-.cve-detail-v2{display:flex;min-height:160px}
+.cve-detail-v2{display:flex}
 .cvd-left{width:220px;min-width:220px;padding:14px 16px;background:var(--surface-alt);border-right:2px solid var(--border);flex-shrink:0}
 .cvd-score-big{display:flex;align-items:baseline;gap:3px;margin-bottom:1px}
 .cvd-score-num{font-size:2.2rem;font-weight:800;line-height:1}
 .cvd-score-denom{font-size:.9rem;font-weight:600;color:var(--text-muted)}
-.cvd-score-label{font-size:.72rem;font-weight:700;color:var(--text-muted);margin-bottom:10px;letter-spacing:.02em}
+.cvd-score-big .safe-ov{align-self:center;margin-left:8px}
+.cvd-score-label{font-size:.72rem;font-weight:700;color:var(--text-muted);letter-spacing:.02em}
+.cvd-vec{text-decoration:underline dotted var(--text-muted);text-underline-offset:3px;cursor:help}
 .cvd-av-head{font-size:.65rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--text-muted);margin:10px 0 5px}
 .cvd-av-grid{display:grid;grid-template-columns:1fr 1fr;gap:5px 6px}
 .cvd-av-item{font-size:.74rem}
@@ -928,7 +940,6 @@ body:not(.rl-online) .reach-kapply{display:none}
 .cvd-ver-box{display:inline-flex;align-items:center;padding:1px 9px;border-radius:5px;font-family:'SFMono-Regular',Consolas,monospace;font-weight:700;font-size:.83rem}
 .cvd-ver-inst{background:var(--sev-h-bg);color:var(--sev-h-text);border:1px solid var(--sev-h-bdr)}
 .cvd-ver-fix{background:var(--badge-pass-bg);color:var(--badge-pass-text);border:1px solid var(--badge-pass-text)}
-.cvd-ver-arrow{color:var(--text-muted);margin:0 5px;font-weight:600}
 .cvd-ver-range{color:var(--text-muted);font-size:.77rem;margin-left:8px}
 .cvd-reach-dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:5px;vertical-align:1px}
 .cvd-reach-dot.bad{background:var(--risk-exploitable-text)}
@@ -937,6 +948,7 @@ body:not(.rl-online) .reach-kapply{display:none}
 .cvd-reach-state.bad{color:var(--risk-exploitable-text)}
 .cvd-reach-state.ok{color:var(--risk-notreach-text)}
 .cvd-sites{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.cvd-sites-inline{display:inline-flex;margin:0;vertical-align:middle}
 .cvd-site{font-family:'SFMono-Regular',Consolas,monospace;font-size:.77rem;background:var(--code-bg);color:var(--code-text);padding:1px 6px;border-radius:3px}
 button.cvd-site-link{border:1px solid transparent;cursor:pointer;font-weight:inherit}
 button.cvd-site-link:hover{border-color:var(--link);color:var(--link)}
@@ -947,10 +959,11 @@ button.cvd-site-more:hover{color:var(--link)}
 .cvd-remediation.pending{border-left-color:var(--badge-warn-text)}
 .cvd-remediation.resolved{border-left-color:var(--badge-pass-text)}
 .cvd-remediation.blocked{border-left-color:var(--badge-fail-text)}
+.cvd-rem-line{margin-left:9px}
+.cvd-rem-line .cvd-ver-box{margin-left:3px}
 .cvd-acceptance{margin-top:8px;padding:6px 10px;border-radius:5px;background:var(--surface-alt);border:1px solid var(--border-faint);font-size:.81rem}
 .cvd-acceptance-stmt{color:var(--text);font-style:italic;line-height:1.45;margin-bottom:3px}
 .cvd-acceptance-meta{color:var(--text-muted);font-size:.76rem}
-.cvd-adj-badge{display:inline-block;margin-bottom:4px;padding:1px 7px;border-radius:3px;font-size:.68rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
 .cvd-bottom{display:flex;align-items:center;gap:8px;padding:10px 14px;margin-top:auto;flex-wrap:wrap}
 .cvd-rem-label{font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted);flex-shrink:0}
 .cvd-status{display:inline-block;padding:2px 9px;border-radius:4px;font-size:.68rem;font-weight:800;text-transform:uppercase;letter-spacing:.05em;flex-shrink:0}
@@ -1015,6 +1028,14 @@ th.sort-desc::after,.pkg-vsel-head .sort-desc::after{opacity:.9;--sort-ms:url("d
 .override-tip-key{font-weight:700;color:var(--text-muted);flex-shrink:0;min-width:52px}
 .override-tip-val{color:var(--text);word-break:break-word}
 .override-tip-change{font-weight:700;color:var(--text-heading);margin-bottom:7px;padding-bottom:7px;border-bottom:1px solid var(--border-faint)}
+.override-tip-adj .override-tip-key{min-width:104px}
+.override-tip-why{font-size:.76rem;color:var(--text-muted)}
+.override-tip-table{border-collapse:collapse;width:100%;margin-top:2px}
+.override-tip-table td{padding:4px 10px 4px 0;border-top:1px solid var(--border-faint);color:var(--text);vertical-align:baseline}
+.override-tip-table tr:first-child td{border-top:none}
+.override-tip-table td:last-child{padding-right:0}
+.override-tip-code{font-family:'SFMono-Regular',Consolas,monospace;font-size:.74rem;color:var(--text-muted)}
+.override-tip-label{font-weight:700;color:var(--text-muted);white-space:nowrap}
 @media(max-width:700px){.safe-grid{grid-template-columns:1fr 1fr}}
 @media(max-width:420px){.safe-grid{grid-template-columns:1fr}}
 @media(prefers-color-scheme:dark){html:not([data-theme="light"]){color-scheme:dark}}
@@ -1342,6 +1363,13 @@ document.addEventListener('click',function(e){
     let ov;try{ov=JSON.parse(el.dataset.override);}catch(e){return;}
     if(!ov)return;
     const se=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    tip.classList.toggle('override-tip-adj',ov.mode==='adjusted');
+    if(ov.mode==='adjusted'){
+      const rows=(ov.rows||[]).map(r=>`<div class="override-tip-row"><span class="override-tip-key">${se(r.label)}</span><span class="override-tip-val">${se(r.from)} &rarr; ${se(r.to)}${r.why?`<div class="override-tip-why">${se(r.why)}</div>`:''}</span></div>`);
+      if(ov.unproven)rows.push('<div class="override-tip-row"><span class="override-tip-key">Evidence</span><span class="override-tip-val">unproven</span></div>');
+      tip.innerHTML=`<div class="override-tip-change">Adjusted: ${se(ov.from)} ${window.RL_ICO.arrow} ${se(ov.to)}</div>`+rows.join('');
+      tip.classList.add('visible');anchor(el);return;
+    }
     if(ov.mode==='accepted'){
       const a=ov.audit||{};
       const ts=a.timestamp?new Date(a.timestamp).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}):null;
@@ -1402,14 +1430,27 @@ document.addEventListener('click',function(e){
   function scheduleHide(){cancelHide();hideT=setTimeout(()=>tip.classList.remove('visible'),200);}
   function cancelHide(){if(hideT){clearTimeout(hideT);hideT=null;}}
   function hide(){cancelHide();tip.classList.remove('visible');}
+  function head(text,title){
+    return `<div class="purl-tip-head"><div class="override-tip-change" style="font-family:monospace;font-size:.76rem;word-break:break-all">${se(text)}</div>`
+      +`<span class="purl-copied" hidden>Copied!</span>`
+      +`<button type="button" class="purl-copy" title="${title}">${window.RL_ICO.copy}</button></div>`;
+  }
+  function showVector(el){
+    cancelHide();
+    let rows;try{rows=JSON.parse(el.dataset.vrows||'[]');}catch(e){rows=[];}
+    let html=head(el.dataset.vector,'Copy vector');
+    if(rows.length)html+='<table class="override-tip-table"><tbody>'
+      +rows.map(([c,k,v])=>`<tr><td class="override-tip-code">${se(c)}</td><td class="override-tip-label">${se(k)}</td><td>${se(v)}</td></tr>`).join('')
+      +'</tbody></table>';
+    tip.innerHTML=html;tip.dataset.copy=el.dataset.vector;tip.classList.add('visible');anchor(el);
+  }
   function show(el){
+    if(el.dataset.vector){showVector(el);return;}
     const purl=el.dataset.purl;if(!purl)return;
     cancelHide();
     const[base,qs]=purl.split('?',2);
     const params=qs?qs.split('&').map(kv=>{const[k,...v]=kv.split('=');return[k,decodeURIComponent(v.join('='))];}).filter(([,v])=>v):[];
-    let html=`<div class="purl-tip-head"><div class="override-tip-change" style="font-family:monospace;font-size:.76rem;word-break:break-all">${se(window.RL_purlDisp(base))}</div>`
-            +`<span class="purl-copied" hidden>Copied!</span>`
-            +`<button type="button" class="purl-copy" title="Copy full purl">${window.RL_ICO.copy}</button></div>`;
+    let html=head(window.RL_purlDisp(base),'Copy full purl');
     params.forEach(([k,v])=>{html+=`<div class="override-tip-row"><span class="override-tip-key">${se(k)}</span><span class="override-tip-val" style="font-family:monospace;font-size:.75rem">${se(v)}</span></div>`;});
     // Off-target: the purl has NO artifact= qualifier because nothing matched the scan target, so
     // this row sits exactly where the artifact row would have been and explains the gap.
@@ -1423,16 +1464,17 @@ document.addEventListener('click',function(e){
     const b=e.target.closest('.purl-copy');if(!b)return;e.stopPropagation();
     const full=tip.dataset.copy||'';
     const lbl=tip.querySelector('.purl-copied');
+    const title=b.title;
     const ok=()=>{ b.classList.add('copied'); b.innerHTML=window.RL_ICO.check; b.title='Copied!';
       if(lbl) lbl.hidden=false;
-      setTimeout(()=>{ b.classList.remove('copied'); b.innerHTML=window.RL_ICO.copy; b.title='Copy full purl'; if(lbl) lbl.hidden=true; },1300); };
+      setTimeout(()=>{ b.classList.remove('copied'); b.innerHTML=window.RL_ICO.copy; b.title=title; if(lbl) lbl.hidden=true; },1300); };
     window.RL_clip(full, ok);
   });
   document.addEventListener('click',hide);
   // The purl hover box and the chain/warn/policy info tooltips bind per element, so they must re-bind for
   // each card the virtualizer mounts (in a small report the load-time pass over document covers them all).
   function _bindPurlTips(root){
-    root.querySelectorAll('code.purl-tip').forEach(el=>{
+    root.querySelectorAll('code.purl-tip,.cvd-vec').forEach(el=>{
       el.addEventListener('mouseenter',()=>show(el));
       el.addEventListener('mouseleave',scheduleHide);
     });
@@ -3836,7 +3878,8 @@ _BRIDGE_JS = """
       // place and only flips hidden / rebuilds innerHTML on a real state change -- toggling
       // display:none or recreating the .rl-spin every poll restarts its CSS animation (the
       // stutter the tasks table avoids). The subtitle carries the count; full text is the title.
-      var rs=track.rescan, rsActive=rs&&rs.status!=='done'&&rs.status!=='failed';
+      // 'cancelled' is settled too: an older bridge cancelled the tracker like a task (LOCAL PATCH).
+      var rs=track.rescan, rsActive=rs&&rs.status!=='done'&&rs.status!=='failed'&&rs.status!=='cancelled';
       var rsQueued=track.rescanExpected&&!rs&&(settled>=TASKS.length);  // expected but tracker not opened yet
       if(rescanEl){
         if(m==='track'&&(rsActive||rsQueued)){
@@ -3942,6 +3985,12 @@ _BRIDGE_JS = """
     fetch(BASE+'/actions?batch='+encodeURIComponent(track.batch),{cache:'no-store',headers:window.RL_HDR(false)})
       .then(function(r){return r.ok?r.json():Promise.reject();})
       .then(function(d){
+        // The bridge keeps no record of this batch (its action log was replaced by a newer scan):
+        // nothing is left to run or wait for, so the plan is over. Tracking only starts once every
+        // task was accepted, so a live batch is never empty here (LOCAL PATCH).
+        if(!(d.actions||[]).length){
+          track.executing=false; track.rescanExpected=false; stopTrack(); saveTasks(); renderBar(); return;
+        }
         var byId={}, rescan=null;
         // the synthetic 'rescan' record is the batch-level re-scan, tracked separately from rows
         (d.actions||[]).forEach(function(a){ if(a.action==='rescan'){rescan=a;} else {byId[a.id]=a;} });
@@ -3966,7 +4015,7 @@ _BRIDGE_JS = """
         // appeared yet, keep waiting — don't prematurely mark the batch complete.
         if(moved) track.tMove=Date.now();
         var rowsDone=!TASKS.length||settled>=TASKS.length;
-        var rescanPending=track.rescan&&track.rescan.status!=='done'&&track.rescan.status!=='failed';
+        var rescanPending=track.rescan&&track.rescan.status!=='done'&&track.rescan.status!=='failed'&&track.rescan.status!=='cancelled';
         var awaitingRescan=track.rescanExpected&&!track.rescan;
         if(rowsDone&&!rescanPending&&!awaitingRescan){ track.executing=false; stopTrack(); }
         saveTasks(); renderBar();
@@ -6907,7 +6956,7 @@ def _collect_stats(packages):
         # (exploitable / not_reachable / confirmed / false_positive / …) are triage-outcome
         # breakdowns and deliberately keep counting those states.
         if _cve_active(f, "fixed"):
-            score = ((f.get("assessment") or {}).get("cvss") or {}).get("score")
+            score = _effective_cvss(f)
             sev   = cvss_severity(score)
             if sev == "crit":   stats["critical"] += 1
             elif sev == "high": stats["high"]   += 1
@@ -6978,8 +7027,8 @@ def _pkg_assessment_label(pkg, cve_source_finding=None):
             src_f = cve_source_finding.get(f.get("id"))
             if src_f and (src_f.get("remediation") or {}).get("status") == "accepted_risk":
                 continue
-        score = ((f.get("assessment") or {}).get("cvss") or {}).get("score")
-        if score and (best_score is None or score > best_score):
+        score = _effective_cvss(f)
+        if score is not None and (best_score is None or score > best_score):
             best_score = score
     # No displayable active CVE (all triaged out, deferred to an accepted source, or scoreless)
     # means the vulnerabilities side cannot headline regardless of the raw gate.
@@ -7245,7 +7294,7 @@ def _pkg_sort_key(pkg):
         and "TRIAGED" not in ((f.get("assessment") or {}).get("exploit") or [])
     ]
     best_score   = max(
-        ((((f.get("assessment") or {}).get("cvss") or {}).get("score") or 0) for f in active_vulns),
+        ((_effective_cvss(f) or 0) for f in active_vulns),
         default=0,
     )
     return (not has_malware, not has_gov, status_rank, -best_score)
@@ -7493,7 +7542,7 @@ def _unproven_held(pkg):
     if any(_cve_active(f, "fixed") for f in vulns):
         return []
     held = [f for f in vulns if _unproven_open(f, "fixed")]
-    held.sort(key=lambda f: (-(((f.get("assessment") or {}).get("cvss") or {}).get("score") or 0),
+    held.sort(key=lambda f: (-(_effective_cvss(f) or 0),
                              bool(f.get("transitive_sources"))))
     return held
 
@@ -8248,7 +8297,7 @@ def _blocked_section(packages, linked_purls):
     rows = []
     for j in held:
         purl = j["pkg"].get("purl", "")
-        blocked = sorted(j["blocked"], key=lambda f: -(((f.get("assessment") or {}).get("cvss") or {}).get("score") or 0))
+        blocked = sorted(j["blocked"], key=lambda f: -(_effective_cvss(f) or 0))
         records = sorted((f.get("remediation") or {} for f in blocked), key=_record_moment)
         targeted = [r for r in records if r.get("action") not in (None, "", "none")]
         record = (targeted or records)[-1]
@@ -8974,7 +9023,7 @@ def _vuln_chips(findings, cve_source_finding=None):
             src_f = cve_source_finding.get(f.get("id"))
             if src_f and (src_f.get("remediation") or {}).get("status") == "accepted_risk":
                 continue
-        score = ((f.get("assessment") or {}).get("cvss") or {}).get("score")
+        score = _effective_cvss(f)
         k     = cvss_cls(score)
         if k in counts:
             counts[k] += 1
@@ -9219,7 +9268,7 @@ def _evid_sites_html(sites, project_root, include_source, taint_path=None, fix_c
     return bar + cards
 
 
-def _evid_chips(call_sites, eid, project_root=None):
+def _evid_chips(call_sites, eid, project_root=None, inline=False):
     """Inline row chips for an evidence block: up to 3 clickable call sites + a "+N more" chip,
     all carrying the evidence id (data-evid) so a click opens the shared modal. Sites are shown
     project-relative (matching the modal cards) so the chip's data-site matches its card's."""
@@ -9229,6 +9278,8 @@ def _evid_chips(call_sites, eid, project_root=None):
     if len(call_sites) > 3:
         parts.append(f'<button type="button" class="cvd-site cvd-site-link cvd-site-more" '
                      f'data-evid="{eid}" data-site="">+{len(call_sites) - 3} more</button>')
+    if inline:
+        return f'<span class="cvd-sites cvd-sites-inline">{"".join(parts)}</span>'
     return f'<div class="cvd-sites">{"".join(parts)}</div>'
 
 
@@ -9469,7 +9520,136 @@ def _affected_link(purl, linked_short):
     return _a(f"#{purl_to_anchor(purl)}", code) if short_purl(purl) in linked_short else code
 
 
-def _cve_detail_row(f, purl, manifest_id, cls, score, project_root, intro=""):
+_CVSS_LEVEL_PLAIN = {"H": "high", "L": "low", "N": "none"}
+_CVSS_NEED_PLAIN = {"X": "not set", "L": "low", "M": "medium", "H": "high"}
+_CVSS_AV_PLAIN = ("Attack from", {"N": "the network", "A": "a nearby network", "L": "the same machine", "P": "physical access"})
+_CVSS_PR_PLAIN = ("Account needed", {"N": "none", "L": "a user account", "H": "an admin account"})
+_CVSS_V3_PLAIN = {
+    "AV": _CVSS_AV_PLAIN,
+    "AC": ("Difficulty", {"L": "low", "H": "high"}),
+    "PR": _CVSS_PR_PLAIN,
+    "UI": ("User must act", {"N": "no", "R": "yes"}),
+    "S": ("Reaches beyond", {"U": "no", "C": "yes"}),
+    "C": ("Data exposed", _CVSS_LEVEL_PLAIN),
+    "I": ("Data changed", _CVSS_LEVEL_PLAIN),
+    "A": ("Service down", _CVSS_LEVEL_PLAIN),
+    "E": ("Exploit maturity", {"X": "not set", "U": "unproven", "P": "proof of concept", "F": "working exploit", "H": "widespread"}),
+    "RL": ("Fix available", {"X": "not set", "O": "official fix", "T": "temporary fix", "W": "workaround", "U": "none"}),
+    "RC": ("Report confidence", {"X": "not set", "U": "unknown", "R": "reasonable", "C": "confirmed"}),
+    "CR": ("Data sensitivity", _CVSS_NEED_PLAIN),
+    "IR": ("Data integrity", _CVSS_NEED_PLAIN),
+    "AR": ("Uptime importance", _CVSS_NEED_PLAIN),
+}
+_CVSS_V2_IMPACT_PLAIN = {"N": "none", "P": "partial", "C": "complete"}
+_CVSS_V2_PLAIN = {
+    "AV": _CVSS_AV_PLAIN,
+    "AC": ("Difficulty", {"L": "low", "M": "medium", "H": "high"}),
+    "Au": ("Logins needed", {"N": "none", "S": "one", "M": "more than one"}),
+    "C": ("Data exposed", _CVSS_V2_IMPACT_PLAIN),
+    "I": ("Data changed", _CVSS_V2_IMPACT_PLAIN),
+    "A": ("Service down", _CVSS_V2_IMPACT_PLAIN),
+}
+_CVSS_V4_PLAIN = {
+    "AV": _CVSS_AV_PLAIN,
+    "AC": ("Difficulty", {"L": "low", "H": "high"}),
+    "AT": ("Preconditions", {"N": "none", "P": "present"}),
+    "PR": _CVSS_PR_PLAIN,
+    "UI": ("User must act", {"N": "no", "P": "passively", "A": "actively"}),
+    "VC": ("Data exposed", _CVSS_LEVEL_PLAIN),
+    "VI": ("Data changed", _CVSS_LEVEL_PLAIN),
+    "VA": ("Service down", _CVSS_LEVEL_PLAIN),
+    "SC": ("Other data exposed", _CVSS_LEVEL_PLAIN),
+    "SI": ("Other data changed", _CVSS_LEVEL_PLAIN),
+    "SA": ("Other services down", _CVSS_LEVEL_PLAIN),
+}
+_CVSS_PLAIN = {"2": _CVSS_V2_PLAIN, "3.0": _CVSS_V3_PLAIN, "3.1": _CVSS_V3_PLAIN, "4.0": _CVSS_V4_PLAIN}
+_ACTOR_PLAIN_REASON = {
+    "anonymous_web": "Anyone on the web can reach it without signing in.",
+    "authenticated_web": "Only a signed-in user can reach it.",
+    "admin_web": "Only an admin can reach it.",
+    "operator_cli": "Only a local user can run it.",
+}
+
+
+def env_cvss(vector, reach, triage):
+    """The finding's CVSS environmental re-score (cvss_calc.environmental), recomputed from the
+    current vector, reachability and threat model on every render so it can't go stale."""
+    if cvss_calc is None:
+        return None
+    return cvss_calc.environmental(vector, reach, (triage or {}).get("env_metrics") or [], _THREAT_MODEL)
+
+
+def _cvss_source(f):
+    return (f.get("assessment") or {}).get("cvss") or {}
+
+
+def _cvss_rescore(f):
+    source = _cvss_source(f)
+    if source.get("vector_mismatch"):
+        return None
+    reach = (f.get("assessment") or {}).get("reachability") or {}
+    env = env_cvss(source.get("vector") or "", reach, f.get("triage"))
+    shown = source.get("score")
+    if not env or shown is None:
+        return env
+    if abs(shown - env["base_score"]) > 0.1 or env["score"] == shown:
+        return None
+    return env
+
+
+def _effective_cvss(f):
+    env = _cvss_rescore(f)
+    if env:
+        return env["score"]
+    return _cvss_source(f).get("score")
+
+
+def _cvss_vector_rows(vector):
+    parsed = cvss_calc.parse_vector(vector) if cvss_calc else None
+    if not parsed:
+        return []
+    plain = _CVSS_PLAIN.get(parsed["version"], {})
+    metrics = parsed["metrics"]
+    rows = []
+    for code in metrics:
+        if code.startswith("M") and code[1:] in metrics:
+            continue
+        shown = f"M{code}" if metrics.get(f"M{code}", "X") != "X" else code
+        if code in plain:
+            label, values = plain[code]
+            rows.append([f"{shown}:{metrics[shown]}", label, values.get(metrics[shown], metrics[shown])])
+    return rows
+
+
+def _cvss_adjusted_icon(f, env):
+    plain = _CVSS_PLAIN.get(env["version"], {})
+    actor = ((f.get("assessment") or {}).get("reachability") or {}).get("entry_actor")
+    rows = []
+    for m in env["metrics"]:
+        label, values = plain[cvss_calc.ENV_METRICS[m["metric"]] or m["metric"]]
+        why = _ACTOR_PLAIN_REASON.get(actor, "") if m["source"] == "caller_trace" else m["reason"]
+        rows.append({"label": label, "from": values.get(m["from"], m["from"]),
+                     "to": values.get(m["to"], m["to"]), "why": why})
+    raw = _cvss_source(f).get("score")
+    shown = env["base_score"] if raw is None else raw
+    data = {"mode": "adjusted", "from": f"{shown:.1f}", "to": f"{env['score']:.1f}",
+            "rows": rows, "unproven": env["confidence"] == "heuristic"}
+    return f'<span class="safe-ov" data-override="{_esc(json.dumps(data))}">{_ICONS["info"]}</span>'
+
+
+def _remediation_lead(pkg_name, fix, affected):
+    if fix:
+        target = f"{_esc(pkg_name)} " if pkg_name else ""
+        lead = f'Upgrade {target}to <span class="cvd-ver-box cvd-ver-fix">{_esc(fix)}</span>'
+        if affected:
+            lead += f'<span class="cvd-ver-range">&middot; affected versions {_esc(affected)}</span>'
+        return lead
+    if affected:
+        return f'<span class="cvd-ver-range" style="margin-left:0">affected versions {_esc(affected)}</span>'
+    return ""
+
+
+def _cve_detail_row(f, purl, manifest_id, cls, score, project_root, intro="", score_from="assessment"):
     """One CVE detail row (the two-panel expansion) for the summary row above it.
     Extracted verbatim from the _cve_table loop so the diff's resolved GHOST rows can
     expand the SAME anatomy from the baseline capture's finding dict; `intro` is the
@@ -9481,39 +9661,38 @@ def _cve_detail_row(f, purl, manifest_id, cls, score, project_root, intro=""):
     t_cvss = triage.get("cvss") or {}
     reach  = ((f.get("assessment") or {}).get("reachability") or {})
     rem    = f.get("remediation") or {}
-    vector = t_cvss.get("vector") or cvss_d.get("vector") or ""
+    # The vector must describe the score shown beside it: a live row shows the SCAN's score
+    # (score_from="assessment"), a diff ghost row the lookup's (score_from="triage"). The other
+    # source is only a fallback when the matching one carries no vector.
+    first, second = (cvss_d, t_cvss) if score_from == "assessment" else (t_cvss, cvss_d)
+    vector = first.get("vector") or second.get("vector") or ""
     pkg_name, installed_ver = _purl_name_version(purl)
     fix    = triage.get("fix_version_revised") or triage.get("fix_version")
+    env = _cvss_rescore(f) if score_from == "assessment" else None
+    adjusted_icon = ""
+    if env:
+        adjusted_icon = _cvss_adjusted_icon(f, env)
+        score, cls, vector = env["score"], cvss_cls(env["score"]), env["env_vector"]
 
     # Left panel: CVSS score
     score_disp = f"{score:.1f}" if score is not None else "—"
-    ver_label  = f"{_cvss_ver_str(vector, cvss_d.get('version'))} · {_SEV_LABEL.get(cls, cls)}"
+    ver_label  = f"{_cvss_ver_str(first.get('vector'), first.get('version') or cvss_d.get('version'))} · {_SEV_LABEL.get(cls, cls)}"
+    label_html = _esc(ver_label)
+    if vector:
+        label_html = (f'<span class="cvd-vec" data-vector="{_esc(vector)}" '
+                      f'data-vrows="{_esc(json.dumps(_cvss_vector_rows(vector)))}">{label_html}</span>')
     left_html = (
         f'<div class="cvd-left" style="border-right-color:var(--sev-{cls}-bar)">'
         f'<div class="cvd-score-big">'
         f'<span class="cvd-score-num" style="color:var(--sev-{cls}-text)">{score_disp}</span>'
-        f'<span class="cvd-score-denom">&thinsp;/ 10</span>'
+        f'<span class="cvd-score-denom">&thinsp;/ 10</span>{adjusted_icon}'
         f'</div>'
-        f'<div class="cvd-score-label">{_esc(ver_label)}</div>'
+        f'<div class="cvd-score-label">{label_html}</div>'
         f'</div>'
     )
 
     # Right panel rows
     right_rows = ""
-
-    # VERSION row — data from CVE database lookup only
-    affected = triage.get("affected_range", "")
-    ver_body = ""
-    if affected:
-        ver_body += f'<span class="cvd-ver-range" style="margin-left:0">{_esc(affected)}</span>'
-    if affected and fix:
-        ver_body += f'<span class="cvd-ver-arrow">{_ICONS["arrow"]}</span>'
-    if fix:
-        ver_body += f'<span class="cvd-ver-box cvd-ver-fix">{_esc(fix)}</span>'
-    if ver_body:
-        right_rows += (f'<div class="cvd-row">'
-                       f'<div class="cvd-row-label">Version</div>'
-                       f'<div class="cvd-row-body">{ver_body}</div></div>')
 
     components = _affected_components(f)
     if components:
@@ -9526,9 +9705,7 @@ def _cve_detail_row(f, purl, manifest_id, cls, score, project_root, intro=""):
     if reach_state:
         dot_cls   = "bad" if reach_state == "exploitable" else "ok"
         state_cls = "bad" if reach_state == "exploitable" else "ok"
-        detail    = reach.get("detail", "")
         sites     = reach.get("call_sites") or []
-        n_sites   = len(sites)
         reach_body = (
             f'<span class="cvd-reach-dot {dot_cls}"></span>'
             f'<span class="cvd-reach-state {state_cls}">{_esc(reach_state.replace("_"," ").title())}</span>'
@@ -9539,34 +9716,26 @@ def _cve_detail_row(f, purl, manifest_id, cls, score, project_root, intro=""):
         eid = _evid_id() if evid else ""
         if evid:
             reach_body += _evid_button(eid, evid)
-        if detail:
-            count_str = f" &nbsp;·&nbsp; {n_sites} site{'s' if n_sites != 1 else ''}" if n_sites else ""
-            reach_body += f'&ensp;{_esc(detail)}{count_str}'
         if sites:
             # call sites: clickable chips (3 + "+N more") that open the modal focused on a site
             # when we built evidence; otherwise plain non-clickable spans.
             if evid:
-                reach_body += _evid_chips(sites, eid, project_root)
+                reach_body += _evid_chips(sites, eid, project_root, inline=True)
             else:
-                reach_body += ('<div class="cvd-sites">'
+                reach_body += ('<span class="cvd-sites cvd-sites-inline">'
                                + "".join(f'<span class="cvd-site">{_esc(_rel_site(s, project_root))}</span>' for s in sites)
-                               + '</div>')
+                               + '</span>')
         right_rows += (f'<div class="cvd-row">'
                        f'<div class="cvd-row-label">Reachability</div>'
                        f'<div class="cvd-row-body">{reach_body}</div></div>')
 
     # ASSESSMENT row
     notes = triage.get("notes", "")
-    adj   = triage.get("severity_adjustment", "")
     if notes and triage.get("verdict") != "NOT_CVE":
-        adj_badge = ""
-        if adj and adj != "UNCHANGED":
-            adj_badge = (f'<span class="cvd-adj-badge cvss-{cls}">'
-                         f'Severity {_esc(adj.title())}</span><br>')
         right_rows += (f'<div class="cvd-row">'
                        f'<div class="cvd-row-label">Assessment</div>'
                        f'<div class="cvd-row-body">'
-                       f'<div class="cvd-assessment" style="border-left-color:var(--sev-{cls}-bar)">{adj_badge}{_esc(notes)}</div>'
+                       f'<div class="cvd-assessment" style="border-left-color:var(--sev-{cls}-bar)">{_esc(notes)}</div>'
                        f'</div></div>')
 
     # Investigation callout (rare for CVEs, included for completeness)
@@ -9579,8 +9748,6 @@ def _cve_detail_row(f, purl, manifest_id, cls, score, project_root, intro=""):
     # Bottom bar (image #5 style: status badge + summary + view advisory)
     rem_status = rem.get("status")
     summary    = rem.get("summary") or rem.get("notes", "")
-    if not summary and fix:
-        summary = f"Upgrade {pkg_name} to {fix}."
     if rem.get("blocker"):
         summary = f"Blocked: {rem['blocker']}"
     if rem_status == "resolved":
@@ -9595,9 +9762,17 @@ def _cve_detail_row(f, purl, manifest_id, cls, score, project_root, intro=""):
         badge_cls, badge_lbl = "deferred", "Deferred"
     else:
         badge_cls, badge_lbl = "pending", "Pending"
+    lead = ""
+    if badge_cls not in ("resolved", "accepted"):
+        upgrade_name = "" if _affected_components(f) else pkg_name
+        lead = _remediation_lead(upgrade_name, fix, triage.get("affected_range", ""))
+    under = _esc(summary) if lead else ""
+    first_line = lead or _esc(summary)
     rem_inner = f'<span class="cvd-status {badge_cls}">{_esc(badge_lbl)}</span>'
-    if summary:
-        rem_inner += f'<div style="margin-top:4px">{_esc(summary)}</div>'
+    if first_line:
+        rem_inner += f'<span class="cvd-rem-line">{first_line}</span>'
+    if under:
+        rem_inner += f'<div style="margin-top:4px">{under}</div>'
     acceptance = rem.get("acceptance") or {}
     if acceptance:
         acc_stmt  = acceptance.get("statement", "")
@@ -9654,10 +9829,9 @@ def _cve_table(findings, purl, manifest_id="", project_root=None, linked_purls=N
             continue
         if "TRIAGED" in ((f.get("assessment") or {}).get("exploit") or []):
             continue
-        score = ((f.get("assessment") or {}).get("cvss") or {}).get("score")
         sigs  = _signals((f.get("assessment") or {}).get("exploit") or [])
-        rows_data.append((score or 0, f, sigs))
-    rows_data.sort(key=lambda x: -x[0])
+        rows_data.append((_effective_cvss(f), f, sigs))
+    rows_data.sort(key=lambda x: -(x[0] or 0))
     # Diff mode: resolved findings re-materialize inside their owning card's table -- when the
     # card no longer renders a CVE table at all, a minimal one is synthesized to carry them.
     ghost_rows = _diff_ghost_cve_rows(manifest_id, purl)
@@ -9665,12 +9839,16 @@ def _cve_table(findings, purl, manifest_id="", project_root=None, linked_purls=N
         return ""
 
     tbody_html = ""
-    for _, f, sigs in rows_data:
-        score    = ((f.get("assessment") or {}).get("cvss") or {}).get("score")
+    for score, f, sigs in rows_data:
         cls      = cvss_cls(score)
         risk     = _effective_risk(f)
         rcls     = _rtag_cls(risk)
         score_str = f"{score:.2f}" if score is not None else "—"
+        env      = _cvss_rescore(f)
+        score_td = f'<td><span class="cvss cvss-{cls}">{score_str}</span></td>'
+        if env:
+            score_td = (f'<td style="white-space:nowrap"><span class="cvss cvss-{cls}">{score_str}</span>'
+                        f'{_cvss_adjusted_icon(f, env)}</td>')
         anchor_id = _finding_anchor(purl, f["id"], manifest_id)
         sig_html  = "".join(f'<span class="stag">{_ICONS[ic]} {_esc(t)}</span>' for ic, t in sigs)
         # a risk-acceptance overlay we applied -> offer "Revert changes" (clears the plan stamp)
@@ -9692,7 +9870,7 @@ def _cve_table(findings, purl, manifest_id="", project_root=None, linked_purls=N
                 f'<td class="sev-bar"></td>'
                 f'<td class="rl-check"></td>'
                 f'<td class="cve-id"><a id="{_esc(anchor_id)}">{_esc(f["id"])}</a></td>'
-                f'<td><span class="cvss cvss-{cls}">{score_str}</span></td>'
+                f'{score_td}'
                 f'<td><span class="rtag rtag-{via_rcls}">{_esc(via_risk)}</span></td>'
                 f'<td class="cve-summary cve-via-summary">'
                 f'via <a href="#{_esc(src_anchor)}" class="cve-via-link">{_esc(src_name)}</a>'
@@ -9721,7 +9899,7 @@ def _cve_table(findings, purl, manifest_id="", project_root=None, linked_purls=N
                 f'data-rl-label="{_esc(f.get("label",""))}">' if _INTERACTIVE else '') + '</td>'
             f'<td class="cve-id"><span class="cve-toggle">{_ICONS["chev"]}</span>'
             f' <a id="{_esc(anchor_id)}">{_esc(f["id"])}</a></td>'
-            f'<td><span class="cvss cvss-{cls}">{score_str}</span></td>'
+            f'{score_td}'
             f'<td><span class="rtag rtag-{rcls}">{_esc(risk)}</span></td>'
             f'<td class="cve-summary">{_esc(f.get("label",""))}{affects_html}{diff_chip}</td>'
             f'<td class="cve-signals"><div>{sig_html}</div></td>'
@@ -9784,7 +9962,7 @@ def _ver_tuple(v):
     return (nums[0], nums[1], nums[2])
 
 
-def _version_op_risk(version, published, base_op):
+def _version_op_risk(version, published, base_op, ecosystem=""):
     """Per-version "behind latest" status for the version switcher's right-side pill. Reuses the
     package's latest / latest_published (from base_op) and recomputes behind/major/minor/patch + days
     for `version`, returning an op_risk-shaped dict that `_op_risk_html` can render. So picking a
@@ -9795,7 +9973,8 @@ def _version_op_risk(version, published, base_op):
         return {}
     latest_pub = base_op.get("latest_published")
     cm, lm = _ver_tuple(version), _ver_tuple(latest)
-    out = {"latest": latest, "latest_published": latest_pub, "behind": lm > cm,
+    behind = _version_newer_than(latest, version, ecosystem)
+    out = {"latest": latest, "latest_published": latest_pub, "behind": behind,
            "major_behind": max(0, lm[0] - cm[0]),
            "minor_behind": max(0, lm[1] - cm[1]) if lm[0] == cm[0] else None,
            "patch_behind": max(0, lm[2] - cm[2]) if lm[0] == cm[0] and lm[1] == cm[1] else None,
@@ -9896,7 +10075,7 @@ def _version_danger(card):
     return any(f.get("type") in ("threats", "malware") for f in (card or {}).get("findings", []))
 
 
-def _first_approved_upgrade(candidates, status_by_ver, current=""):
+def _first_approved_upgrade(candidates, status_by_ver, current="", ecosystem=""):
     """The plan-bar Upgrade drop zone targets the first APPROVED alternate version NEWER than the
     installed one. Only managed patch/minor/latest candidates qualify (ascending-version order - a
     role result at or below the installed version is dropped, since a range can resolve below it);
@@ -9905,7 +10084,7 @@ def _first_approved_upgrade(candidates, status_by_ver, current=""):
     return next((c.get("version") for c in (candidates or [])
                  if c.get("role") in ("patch", "minor", "latest")
                  and status_by_ver.get(c.get("version")) == "pass"
-                 and _version_newer_than(c.get("version"), current)), "")
+                 and _version_newer_than(c.get("version"), current, ecosystem)), "")
 
 
 def _version_select(version_options, op_risk, purl, manifest_id="", status_by_ver=None, reference=None,
@@ -10091,7 +10270,7 @@ def _version_select(version_options, op_risk, purl, manifest_id="", status_by_ve
     # the "N behind latest" indicator tracks the selected version.
     pills = [f'<span class="pkg-vstatus" data-ver="{_esc(cur)}">{risk_html}</span>']
     for c in cands:
-        cp = _op_risk_html(_version_op_risk(c.get("version", ""), c.get("published"), op_risk), reference)
+        cp = _op_risk_html(_version_op_risk(c.get("version", ""), c.get("published"), op_risk, _purl_ecosystem(purl)), reference)
         pills.append(f'<span class="pkg-vstatus" data-ver="{_esc(c.get("version", ""))}" hidden>{cp}</span>')
     # Per-package diff data for the interactive upgrade-review dialog (the .ack-* modal): each explored
     # candidate's full behaviour diff, so the dialog renders without re-deriving. Emitted inside the card
@@ -10327,8 +10506,8 @@ def _pkg_card(pkg, reverse_deps, scan_time, policy_violations, manifest_map=None
             accepted_policy = [f for f in accepted if f.get("type") not in ("vulnerability", "threats", "malware")]
             parts = []
             if accepted_vulns:
-                n_crit  = sum(1 for f in accepted_vulns if ((f.get("assessment") or {}).get("cvss") or {}).get("score", 0) >= 9.0)
-                n_high  = sum(1 for f in accepted_vulns if 7.0 <= ((f.get("assessment") or {}).get("cvss") or {}).get("score", 0) < 9.0)
+                n_crit  = sum(1 for f in accepted_vulns if (_effective_cvss(f) or 0) >= 9.0)
+                n_high  = sum(1 for f in accepted_vulns if 7.0 <= (_effective_cvss(f) or 0) < 9.0)
                 n_other = len(accepted_vulns) - n_crit - n_high
                 if n_crit:  parts.append(f"{n_crit} critical CVE{'s' if n_crit != 1 else ''}")
                 if n_high:  parts.append(f"{n_high} high CVE{'s' if n_high != 1 else ''}")
@@ -10365,7 +10544,7 @@ def _pkg_card(pkg, reverse_deps, scan_time, policy_violations, manifest_map=None
             # were listed -> a red badge with no explanation on hover).
             sev_counts = {"crit": 0, "high": 0, "med": 0, "low": 0}
             for f in vuln_unresolved:
-                s = cvss_severity(((f.get("assessment") or {}).get("cvss") or {}).get("score"))
+                s = cvss_severity(_effective_cvss(f))
                 if s in sev_counts:
                     sev_counts[s] += 1
             for key, label in (("crit", "critical"), ("high", "high"), ("med", "medium"), ("low", "low")):
@@ -10513,7 +10692,7 @@ def _pkg_card(pkg, reverse_deps, scan_time, policy_violations, manifest_map=None
     # Same assessment category the summary row carries, so the packages filter can hide/show this
     # card by scope (clean vs a specific issue category) — not just the table.
     cat = _assessment_category(_pkg_assessment_label(pkg, cve_source_finding)[1])
-    upgrade_to = _first_approved_upgrade(vo.get("candidates"), status_by_ver, cur_ver)
+    upgrade_to = _first_approved_upgrade(vo.get("candidates"), status_by_ver, cur_ver, _purl_ecosystem(purl))
     # Quarantined package -> caution-tape hazard stripe across the top of the card.
     hazard = '<div class="pkg-hazard" aria-label="Quarantined"></div>' if pkg.get("quarantined") else ""
     # data-rl-upgrade is mutated by vselPick to the picked version; -default lets it restore the
@@ -10724,7 +10903,7 @@ def _vuln_lifecycle_chart(packages, plan):
 
     for cve_id, (pkg, f) in cve_winner.items():
         flags      = set((f.get("assessment") or {}).get("exploit") or [])
-        score      = ((f.get("assessment") or {}).get("cvss") or {}).get("score")
+        score      = _effective_cvss(f)
         triage     = f.get("triage") or {}
         rem        = f.get("remediation") or {}
         fix        = triage.get("fix_version_revised") or triage.get("fix_version")
@@ -11542,28 +11721,92 @@ def _behavior_review():
     return _BEHAVIOR_REVIEW_MODULE or None
 
 
+_VERSION_LABEL_RANK = {"dev": 0, "a": 2, "alpha": 2, "b": 3, "beta": 3, "pre": 4, "preview": 4,
+                       "c": 5, "rc": 5, "cr": 5, "post": 7, "rev": 7}
+_VERSION_RELEASE_RANK = 6
+_VERSION_UNKNOWN_LABEL_RANK = 1
+
+
 def _version_key(version):
-    """(every numeric part, release flag, prerelease numbers) - a prerelease (rc, beta, dev ...) sorts
-    below its own release and beta.2 above beta.1, a fourth part counts (2.2.6.4 > 2.2.6); None when
-    no numeric core is found."""
-    match = re.match(r"^\D*?(\d+(?:\.\d+)*)(.*)$", str(version or "").strip())
+    """(epoch, every numeric part, label rank, label numbers) - dev < alpha < beta < rc < release <
+    post, a fourth part counts (2.2.6.4 > 2.2.6); None when no numeric core is found."""
+    text = str(version or "").strip()
+    epoch_match = re.match(r"^(\d+)!(.*)$", text)
+    epoch = int(epoch_match.group(1)) if epoch_match else 0
+    match = re.match(r"^\D*?(\d+(?:\.\d+)*)(.*)$", epoch_match.group(2) if epoch_match else text)
     if not match:
         return None
     parts = tuple(int(part) for part in match.group(1).split("."))
     tail = match.group(2).split("+", 1)[0]
-    if not re.search(r"[A-Za-z]", tail):
-        return parts, 1, ()
-    return parts, 0, tuple(int(number) for number in re.findall(r"\d+", tail))
+    label = re.search(r"[A-Za-z]+", tail)
+    if not label and re.match(r"^-\d", tail):
+        return epoch, parts, _VERSION_UNKNOWN_LABEL_RANK, tuple(int(number) for number in re.findall(r"\d+", tail))
+    if not label:
+        return epoch, parts, _VERSION_RELEASE_RANK, ()
+    rank = _VERSION_LABEL_RANK.get(label.group(0).lower(), _VERSION_UNKNOWN_LABEL_RANK)
+    return epoch, parts, rank, tuple(int(number) for number in re.findall(r"\d+", tail))
 
 
-def _version_newer_than(target, current):
-    """True when target is a newer version than current (padded parts, then the release flag, then
-    the prerelease numbers); an unparsable side never blocks."""
+def _padded_version_key(key, width):
+    return key[0], key[1] + (0,) * (width - len(key[1])), key[2], key[3]
+
+
+_MAVEN_QUALIFIER_RANK = {"alpha": 0, "a": 0, "beta": 1, "b": 1, "milestone": 2, "m": 2, "rc": 3, "cr": 3,
+                         "snapshot": 4, "ga": 5, "final": 5, "release": 5, "sp": 6}
+
+
+def _maven_version_key(version):
+    tokens = re.findall(r"\d+|[a-z]+", str(version or "").lower())
+    numbers = []
+    while tokens and tokens[0].isdigit():
+        numbers.append(int(tokens.pop(0)))
+    if not numbers:
+        return None
+    while len(numbers) > 1 and numbers[-1] == 0:
+        numbers.pop()
+    rank, qualifier_number = 5, 0
+    if tokens and tokens[0] in _MAVEN_QUALIFIER_RANK:
+        rank = _MAVEN_QUALIFIER_RANK[tokens.pop(0)]
+        if tokens and tokens[0].isdigit():
+            qualifier_number = int(tokens.pop(0))
+    flavour = "-".join(token for token in tokens if not token.isdigit())
+    build = tuple(int(token) for token in tokens if token.isdigit())
+    return tuple(numbers), rank, qualifier_number, flavour, build
+
+
+def _maven_version_newer_than(target, current):
+    new, cur = _maven_version_key(target), _maven_version_key(current)
+    if new is None or cur is None:
+        return True
+    if new[3] != cur[3]:
+        return False
+    pad = max(len(new[0]), len(cur[0]))
+    return ((new[0] + (0,) * (pad - len(new[0])), new[1], new[2], new[4])
+            > (cur[0] + (0,) * (pad - len(cur[0])), cur[1], cur[2], cur[4]))
+
+
+def _version_sort_key(version, ecosystem=""):
+    if ecosystem == "maven":
+        key = _maven_version_key(version)
+        return (0,) if key is None else (1, key[0] + (0,) * (8 - len(key[0])), key[1], key[2], key[4], key[3])
+    key = _version_key(version)
+    return (0,) if key is None else (1,) + _padded_version_key(key, max(8, len(key[1])))
+
+
+def _purl_ecosystem(purl):
+    return str(purl or "").split(":", 1)[-1].split("/", 1)[0].lower()
+
+
+def _version_newer_than(target, current, ecosystem=""):
+    """True when target is a newer version than current (epoch, padded parts, then the label rank,
+    then the label numbers); an unparsable side never blocks."""
+    if ecosystem == "maven":
+        return _maven_version_newer_than(target, current)
     new, cur = _version_key(target), _version_key(current)
     if new is None or cur is None:
         return True
-    pad = max(len(new[0]), len(cur[0]))
-    return (new[0] + (0,) * (pad - len(new[0])), new[1], new[2]) > (cur[0] + (0,) * (pad - len(cur[0])), cur[1], cur[2])
+    pad = max(len(new[1]), len(cur[1]))
+    return _padded_version_key(new, pad) > _padded_version_key(cur, pad)
 
 
 def _major_change(current, target):
@@ -11730,7 +11973,9 @@ def _impl_acceptance_cell(entry):
     return text
 
 
-def _impl_version_key(version):
+def _impl_version_key(version, ecosystem=""):
+    if ecosystem == "maven":
+        return _version_sort_key(version, ecosystem)
     release, _plus, _build = str(version or "").partition("+")
     main, _dash, pre = release.partition("-")
     parts = lambda text: [(0, int(part)) if part.isdigit() else (1, part) for part in text.split(".") if text]
@@ -11832,7 +12077,8 @@ def _impl_review_cell(entry, recorded):
     if not versions:
         return "Superseded &middot; no longer installed since this run"
     open_now = sum(slot["open"] for slot in versions.values())
-    moved = ", ".join(sorted(versions, key=_impl_version_key))
+    ecosystem = _purl_ecosystem(entry.get("purl"))
+    moved = ", ".join(sorted(versions, key=lambda version: _impl_version_key(version, ecosystem)))
     remain = "no open findings" if not open_now else f"{open_now} open finding{'' if open_now == 1 else 's'} remain{'s' if open_now == 1 else ''}"
     return f"Superseded &middot; moved to {_esc(moved)} since this run; {remain}"
 
@@ -11940,7 +12186,7 @@ def _actions_section(packages):
         cur = (vo.get("current") or {}).get("version") or _purl_name_version(purl)[1]
         rec = next((c for c in (vo.get("candidates") or [])
                     if c.get("recommendation") == "APPROVE"
-                    and _version_newer_than(c.get("version"), cur)
+                    and _version_newer_than(c.get("version"), cur, _purl_ecosystem(purl))
                     and ((c.get("resolves") or []) or (c.get("family_resolves") or []))
                     and not (c.get("introduces") or []) and not (c.get("family_introduces") or [])
                     and c.get("diff")), None)
@@ -12387,12 +12633,14 @@ def _diff_ghost_cve_rows(manifest_id, purl) -> str:
         )
         if f:
             score = ((f.get("triage") or {}).get("cvss") or {}).get("score")
+            score_from = "triage"
             if score is None:
                 score = ((f.get("assessment") or {}).get("cvss") or {}).get("score")
+                score_from = "assessment"
             out += _cve_detail_row(
                 f, purl, manifest_id, sev, score, None,
                 intro="No longer present in the current scan; details below are "
-                      "from the baseline capture.")
+                      "from the baseline capture.", score_from=score_from)
     return out
 
 
@@ -12675,8 +12923,9 @@ def _diff_js(anchor_list, ghost_count=0) -> str:
 
 def render_report(plan, policy_by_purl, bridge_port=_BRIDGE_PORT, bridge_token="",
                   diff_baseline=None, diff_meta=None, diff_baseline_packages=None):
-    global _DISABLED_ASSESS, _INTERACTIVE, _VERSION_AGE_DAYS
+    global _DISABLED_ASSESS, _INTERACTIVE, _VERSION_AGE_DAYS, _THREAT_MODEL
     _INTERACTIVE = True   # a full report is always interactive (defensive: a prior card-only build set it False)
+    _THREAT_MODEL = (plan.get("analysis", {}) or {}).get("threat_model") or ""
     _DISABLED_ASSESS = _disabled_assess_cats(plan)   # categories the profile turned off -> "disabled" cards
     _VERSION_AGE_DAYS = _min_version_age(plan)
     report   = plan.get("analysis", {}).get("report", {})
@@ -13106,7 +13355,7 @@ def render_package_card(plan, options=None):
 
     Returns `{html, resolved_purl, view, found, interactive, theme, height_estimate}`. When the
     requested purl is absent from the plan, `found` is False and `html` is a small "not found" card."""
-    global _DISABLED_ASSESS, _INTERACTIVE, _VERSION_AGE_DAYS
+    global _DISABLED_ASSESS, _INTERACTIVE, _VERSION_AGE_DAYS, _THREAT_MODEL
     options = options or {}
     focus = options.get("focus") or {}
     want_purl = focus.get("purl") or options.get("purl") or ""
@@ -13114,6 +13363,7 @@ def render_package_card(plan, options=None):
     interactive = bool(options.get("interactive", False))
 
     analysis = plan.get("analysis", {})
+    _THREAT_MODEL = (analysis or {}).get("threat_model") or ""
     report   = analysis.get("report", {})
     packages = analysis.get("packages", [])
 

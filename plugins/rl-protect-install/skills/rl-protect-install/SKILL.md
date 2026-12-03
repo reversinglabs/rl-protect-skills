@@ -23,6 +23,8 @@ If this succeeds, inform the user of the installed version and ask whether they 
 `acceptance` / `modeling` policy keys, which rl-protect accepts from 1.2.0.0; an older CLI rejects them
 and the scan fails. If the installed
 version is below 1.2.0.0, tell the user an upgrade is required (Step 5) rather than working around it.
+Maven (`pom.xml`) and NuGet (`packages.config`) scans need 1.3.0.0 or newer; on 1.2.x suggest the
+upgrade (see Upgrading) only when the user scans those; 1.2.0.0 stays the minimum.
 
 ---
 

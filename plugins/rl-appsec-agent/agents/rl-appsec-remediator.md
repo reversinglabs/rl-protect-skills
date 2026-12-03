@@ -187,6 +187,12 @@ manifest, not a lock), use the ordinary workflow below and edit the manifest dir
 
 Regeneration commands (the `lock_regen` field): `poetry lock`, `uv lock`,
 `npm install --package-lock-only`, `pnpm install --lockfile-only`, `bundle lock --update {name}`.
+For `yarn.lock` the command follows the lock header: classic (`# yarn lockfile v1`)
+`yarn install --ignore-scripts --non-interactive --modules-folder {tmp_dir}/yarn-modules` (delete that
+folder afterwards), berry (`__metadata:`) `corepack yarn install --mode=update-lockfile`. `lock_regen` is
+null when the repository's `.yarnrc` `yarn-path` or `.yarnrc.yml` `yarnPath` / `plugins` would run
+repository code, or a berry lock's `package.json` names no yarn 2+ `packageManager` - treat that like a
+missing tool.
 
 **These need the ecosystem tool installed (and usually network).** If the tool is missing or
 offline, **do not apply the upgrade** — record the outcome as blocked and move on:
@@ -218,6 +224,8 @@ pip install --dry-run '{name}=={new-version}'
 
 # npm
 npm install --dry-run {name}@{new-version}
+
+# Maven / NuGet: no dry run - the re-scans below are the check
 ```
 If pip is older than 23.1, use `pip index versions {name}` to confirm the version exists and check constraints manually. If this reports a conflict, record the blocker and stop — do not proceed to scan:
 ```bash
@@ -293,6 +301,24 @@ python {plan.py} remediate \
   resolution — e.g. edit `pyproject.toml`, then `poetry lock`. If the regen tool is
   unavailable/offline, do NOT edit anything: record the upgrade as blocked per "When the scanned
   file is a lock file" and move on. Never hand-edit the lock's version tokens.
+- **Maven (`pom.xml`)**: edit the version where it is declared - the dependency's own `<version>`, else
+  the `${property}` it references (in that pom or a parent pom in the project tree), else the parent's
+  `<dependencyManagement>` entry. An aggregator plan does not say which module declares the dependency:
+  search every module `pom.xml` the plan's pom lists. A version set by a parent outside the project
+  tree or by an imported BOM (`<scope>import</scope>`) is overridden with a version property in the
+  project's own pom: when the outside parent sets it through a property (Spring Boot's
+  `snakeyaml.version`), set that property in the `<properties>` of the project pom that names the
+  parent - nothing else. When it comes from an imported BOM or a literal version in the parent, a
+  property alone does not apply: add `<{artifactId}.version>` to the `<properties>` of the pom that
+  declares the dependency and reference it from that dependency's `<version>`; for a dependency the
+  project never declares, reference it from a new `<dependencyManagement>` entry in the project's top
+  pom. Never edit a pom outside the project tree. A property that also versions other artifacts moves
+  them too - name each one in the summary (and in the upgrade review's reason). No lock: step 5 verifies;
+  if the re-scan still reports the old version, revert and record it blocked with
+  `--blocker "Version set by {group}:{artifact}:{version}"`.
+- **NuGet (`packages.config`)**: change the package's `version` attribute, and in the same folder's
+  non-SDK `.csproj` every `packages\{Id}.{old}\` HintPath / Import path to `packages\{Id}.{new}\`. The purl
+  id is lowercased: match ids case-insensitively and keep the file's own casing. Do not run a restore.
 
 **5. Re-scan the full manifest after all upgrades and import results into the plan:**
 Re-scan the **same file the plan recorded**, at the **plan's recorded recipe** (`plan.py export` →

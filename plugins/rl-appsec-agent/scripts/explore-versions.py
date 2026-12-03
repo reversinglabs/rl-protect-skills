@@ -53,7 +53,8 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
+from xml.sax.saxutils import escape
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -94,9 +95,9 @@ _FINDING_STATE = _load_sibling("_rl_finding_state", FINDING_STATE)
 _MAKE_REPORT = _load_sibling("_rl_make_report", MAKE_REPORT)
 
 
-def version_newer(target: str, current: str) -> bool:
+def version_newer(target: str, current: str, ecosystem: str = "") -> bool:
     """The report's own rule: every numeric part counts, a prerelease sorts below its release."""
-    return bool(_MAKE_REPORT._version_newer_than(target, current))
+    return bool(_MAKE_REPORT._version_newer_than(target, current, ecosystem))
 
 
 # ---------------------------------------------------------------------------
@@ -182,22 +183,52 @@ def role_expr(eco: str, role: str, version: str) -> "str | None":
     """
     M, m, _ = ver_tuple(version)
     if role == "current":
-        return {"pypi": f"=={version}", "npm": version, "gem": version}.get(eco)
+        return {"pypi": f"=={version}", "npm": version, "gem": version, "maven": version, "nuget": version}.get(eco)
     if role == "latest":
-        return {"pypi": "", "npm": "*", "gem": ""}.get(eco)
+        return {"pypi": "", "npm": "*", "gem": "", "maven": _maven_latest(version), "nuget": ""}.get(eco)
     if role == "patch":
-        return {"pypi": f"~={M}.{m}.0", "npm": f"~{M}.{m}.0", "gem": f"~> {M}.{m}.0"}.get(eco)
+        return {"pypi": f"~={M}.{m}.0", "npm": f"~{M}.{m}.0", "gem": f"~> {M}.{m}.0", "maven": f"[{M}.{m},{M}.{m + 1})"}.get(eco)
     if role == "minor":
         # ~=M.0 (pypi) / ~> M.0 (gem) / ^M.0.0 (npm) mean >=M.0,<(M+1).0 - but ^0.0.0 pins to 0.0.0, so a 0.x major reads 0.x.
-        return {"pypi": f"~={M}.0", "npm": f"^{M}.0.0" if M else "0.x", "gem": f"~> {M}.0"}.get(eco)
+        return {"pypi": f"~={M}.0", "npm": f"^{M}.0.0" if M else "0.x", "gem": f"~> {M}.0", "maven": f"[{M}.{m},{M + 1})"}.get(eco)
     return None
+
+
+def _maven_latest(version: str) -> str:
+    M, m, _ = ver_tuple(version)
+    return f"[{M}.{m},)" if re.sub(r"^[\d.]+", "", version) else "LATEST"
+
+
+def maven_in_band(role: str, current: str, candidate: str) -> bool:
+    cur, new = ver_tuple(current), ver_tuple(candidate)
+    if role == "patch":
+        return new[:2] == cur[:2]
+    if role == "minor":
+        return new[0] == cur[0]
+    return True
+
+
+def maven_stable(current: str, candidate: str) -> bool:
+    cur, new = _MAKE_REPORT._maven_version_key(current), _MAKE_REPORT._maven_version_key(candidate)
+    release = _MAKE_REPORT._MAVEN_QUALIFIER_RANK["release"]
+    return not (cur and new and new[1] < release <= cur[1])
+
+
+def maven_flavour_pin(candidate: str, current: str) -> "str | None":
+    want, have = _MAKE_REPORT._maven_version_key(current), _MAKE_REPORT._maven_version_key(candidate)
+    if not want or not have or not want[3] or not have[3] or want[3] == have[3]:
+        return None
+    if not (current.lower().endswith(want[3]) and candidate.lower().endswith(have[3])):
+        return None
+    return candidate[:len(candidate) - len(have[3])] + current[len(current) - len(want[3]):]
 
 
 # ---------------------------------------------------------------------------
 # manifest building
 # ---------------------------------------------------------------------------
 
-MANIFEST_FILE = {"pypi": "requirements.txt", "npm": "package.json", "gem": "Gemfile"}
+MANIFEST_FILE = {"pypi": "requirements.txt", "npm": "package.json", "gem": "Gemfile", "maven": "pom.xml"}
+PURL_PROBE_ECOSYSTEMS = ("nuget",)
 
 
 def build_manifest(eco: str, specs: list[tuple[str, str]]) -> "tuple[str, str] | None":
@@ -221,6 +252,15 @@ def build_manifest(eco: str, specs: list[tuple[str, str]]) -> "tuple[str, str] |
         for name, spec in specs:
             out.append(f'gem "{name}", "{spec}"' if spec else f'gem "{name}"')
         return fname, "\n".join(out) + "\n"
+    if eco == "maven":
+        deps = []
+        for name, spec in specs:
+            group, _, artifact = name.partition("/")
+            deps.append(f"<dependency><groupId>{escape(group)}</groupId><artifactId>{escape(artifact)}</artifactId>"
+                        f"<version>{escape(spec)}</version></dependency>")
+        return fname, ('<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>'
+                       "<groupId>rl.version.probe</groupId><artifactId>rl-version-probe</artifactId><version>0.0.0</version>"
+                       f"<dependencies>{''.join(deps)}</dependencies></project>\n")
     return None
 
 
@@ -360,6 +400,8 @@ class Scanner:
         return list(self.target_flags) if eco in ("pypi", "purl") else []
 
     def scan(self, eco: str, role: str, specs: list[tuple[str, str]]) -> "dict | None":
+        if eco in PURL_PROBE_ECOSYSTEMS:
+            return self.scan_purls(role, [f"pkg:{eco}/{quote(name, safe='')}" + (f"@{spec}" if spec else "") for name, spec in specs])
         built = build_manifest(eco, specs)
         if not built:
             return None
@@ -533,11 +575,11 @@ def _deltas(diff: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 def op_risk(current_ver: str, current_pub: "str | None",
-            latest_ver: "str | None", latest_pub: "str | None") -> dict:
+            latest_ver: "str | None", latest_pub: "str | None", ecosystem: str = "") -> dict:
     if not latest_ver:
         return {"latest": None, "behind": False}
     cm, lm = ver_tuple(current_ver), ver_tuple(latest_ver)
-    behind = lm > cm
+    behind = version_newer(latest_ver, current_ver, ecosystem) if ecosystem == "maven" else lm > cm
     major_behind = max(0, lm[0] - cm[0])
     minor_behind = max(0, lm[1] - cm[1]) if lm[0] == cm[0] else None
     patch_behind = max(0, lm[2] - cm[2]) if lm[0] == cm[0] and lm[1] == cm[1] else None
@@ -704,7 +746,7 @@ def _add_one_version(args, packages, recipe, scanner, log) -> int:
     }
     cands = [c for c in (vo.get("candidates") or []) if c.get("version") != res_ver]  # dedup
     cands.append(candidate)
-    cands.sort(key=lambda c: ver_tuple(c.get("version", "")))
+    cands.sort(key=lambda c: _MAKE_REPORT._version_sort_key(c.get("version", ""), eco))
     vo["candidates"] = cands
     _write_one(args.plan, pkg.get("manifest_id", ""), pkg["purl"], vo)
     log(f"Added {name}@{res_ver}: resolves {len(resolves)}, issues {deltas['issue_delta']:+d}, "
@@ -921,6 +963,8 @@ def main() -> int:
     for eco, names in eco_all.items():
         all_specs = [(n, role_expr(eco, "latest", v) or "") for n, v in names.items()]
         rep = scanner.scan(eco, "all-latest", all_specs)
+        if rep and eco == "maven":
+            rep = _repin_maven_flavour(scanner, "all-latest", names, rep)
         if rep:
             latest_all[eco] = _index_by_name(rep)
     for (eco, rnd), names in round_findings.items():
@@ -928,6 +972,8 @@ def main() -> int:
             specs = [(n, role_expr(eco, role, v)) for n, v in names.items()]
             specs = [(n, s) for n, s in specs if s is not None]
             rep = scanner.scan(eco, f"{role}.r{rnd}", specs)
+            if rep and eco == "maven":
+                rep = _repin_maven_flavour(scanner, f"{role}.r{rnd}", names, rep)
             if rep:
                 role_reports[(eco, rnd, role)] = _index_by_name(rep)
                 role_plan[(eco, rnd, role)] = _index_plan_by_name(rep)
@@ -954,7 +1000,13 @@ def main() -> int:
                 cand_ver = parse_purl(role_pkg.get("purl", ""))[2]
                 if not cand_ver or cand_ver == current_ver:
                     continue  # no upgrade for this role
-                if not version_newer(cand_ver, current_ver):
+                if eco == "maven" and not maven_in_band(role, current_ver, cand_ver):
+                    log(f"  [skip]  {eco}/{name}@{cand_ver} ({role}): outside the {role} range of {current_ver}")
+                    continue
+                if eco == "maven" and not maven_stable(current_ver, cand_ver):
+                    log(f"  [skip]  {eco}/{name}@{cand_ver} ({role}): a prerelease of a released {current_ver}")
+                    continue
+                if not version_newer(cand_ver, current_ver, eco):
                     log(f"  [skip]  {eco}/{name}@{cand_ver} ({role}): not newer than {current_ver}")
                     continue
                 if cand_ver in by_version:
@@ -1005,7 +1057,7 @@ def main() -> int:
                     "diff": diff,
                 }
 
-            candidates = sorted(by_version.values(), key=lambda c: ver_tuple(c["version"]))
+            candidates = sorted(by_version.values(), key=lambda c: _MAKE_REPORT._version_sort_key(c["version"], eco))
             for c in candidates:                       # primary role = most significant
                 c["role"] = max(c["roles"], key=lambda r: _ROLE_RANK[r])
                 c["roles"] = sorted(set(c["roles"]), key=lambda r: _ROLE_RANK[r])
@@ -1031,7 +1083,9 @@ def main() -> int:
         latest_pkg = latest_all.get(eco, {}).get(name)
         latest_ver = parse_purl(latest_pkg.get("purl", ""))[2] if latest_pkg else None
         latest_pub = latest_pkg.get("published") if latest_pkg else None
-        risk = op_risk(ver, pkg.get("published"), latest_ver, latest_pub)
+        if eco == "maven" and latest_ver and not maven_stable(ver, latest_ver):
+            latest_ver = latest_pub = None
+        risk = op_risk(ver, pkg.get("published"), latest_ver, latest_pub, eco)
         key = (pkg.get("manifest_id", ""), pkg["purl"])
         entry = result_by_key.get(key)
         if entry is None:
@@ -1046,6 +1100,22 @@ def main() -> int:
     behind = sum(1 for e in results if (e.get("op_risk") or {}).get("behind"))
     log(f"Done: wrote version data for {len(results)} package(s); {behind} behind latest.")
     return 0
+
+
+def _repin_maven_flavour(scanner, label: str, names: dict, report: dict) -> dict:
+    pins = {}
+    for pkg in _report_packages(report):
+        _, name, ver = parse_purl(pkg.get("purl", ""))
+        pinned = maven_flavour_pin(ver, names.get(name) or "") if name in names else None
+        if pinned:
+            pins[name] = pinned
+    repinned = scanner.scan("maven", f"{label}.flavour", sorted(pins.items())) if pins else None
+    if not repinned:
+        return report
+    swapped = {name: pkg for name, pkg in _index_by_name(repinned).items() if name in pins}
+    packages = [swapped.get(parse_purl(pkg.get("purl", ""))[1], pkg) for pkg in _report_packages(report)]
+    analysis = report.get("analysis") or {}
+    return {**report, "analysis": {**analysis, "report": {**(analysis.get("report") or {}), "packages": packages}}}
 
 
 def _result_entry(pkg: dict, version_options=None) -> dict:

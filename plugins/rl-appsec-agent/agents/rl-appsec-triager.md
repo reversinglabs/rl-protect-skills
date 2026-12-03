@@ -1,6 +1,6 @@
 ---
 name: rl-appsec-triager
-description: Reviews a remediation plan produced by rl-appsec-assessor, cross-references priority 0/1 CVE and GHSA findings against NVD/OSV/GitHub advisories, performs function-level reachability analysis, and annotates the plan with triage verdicts and external evidence. Invoke after rl-appsec-assessor has produced rl-protect.remediation-plan.db, before rl-appsec-remediator.
+description: Reviews a remediation plan produced by rl-appsec-assessor, cross-references priority 0/1 CVE and GHSA findings against OSV/GitHub advisories (and NVD when NVD_API_KEY is set), performs function-level reachability analysis, and annotates the plan with triage verdicts and external evidence. Invoke after rl-appsec-assessor has produced rl-protect.remediation-plan.db, before rl-appsec-remediator.
 tools: Bash, Read, Glob, Grep
 ---
 
@@ -69,6 +69,7 @@ When it is non-empty, keep it in session memory and let it **shape your judgment
 - **Designate input sources as trusted or untrusted.** This is its most important use. A threat model that says config files / CLI arguments / environment variables are operator-controlled means a taint source of that class is **not attacker-controllable** — see the Step 3 trust-boundary branch.
 - **Bias severity.** e.g. "internet-facing, all HTTP input untrusted" biases network/injection CVEs toward `UPGRADED`; "sandboxed, no outbound network" biases SSRF toward `DOWNGRADED`.
 - **Serve as extra evidence** when matching acceptance statements in Steps 6/7.
+- **Re-score the CVE.** Metrics the threat model explicitly speaks to become CVSS environmental metrics (`env_metrics`, Step 4), each backed by a verbatim quote from the threat model.
 
 The threat model **never** marks a finding `accepted_risk` on its own — that is acceptance's job (Steps 6/7). Modeling shapes the triage verdict, severity, and reachability reasoning only.
 
@@ -136,7 +137,7 @@ A package rl-protect found **only through development dependencies** (its `scena
 
 ### Step 2 — Look up each priority 0 / 1 CVE
 
-For each finding in the **lookup bucket**, first fetch external evidence (NVD / OSV.dev / GitHub Advisory / EPSS, fetched live from their public APIs):
+For each finding in the **lookup bucket**, first fetch external evidence (OSV.dev / GitHub Advisory / EPSS, fetched live from their public APIs). **NVD is opt-in:** it is queried only when `NVD_API_KEY` is set; without a key its source is recorded as `skipped: NVD is opt-in` and the NVD-based signals below simply do not apply:
 
 ```bash
 python {plan.py} triage-lookup \
@@ -146,7 +147,7 @@ python {plan.py} triage-lookup \
     --cve {CVE-or-GHSA-ID}
 ```
 
-Read the printed summary carefully: CVSS score and vector, EPSS score and percentile, affected version range, fix version, advisory IDs, and references grouped by type.
+Read the printed summary carefully: CVSS score and vector, EPSS score and percentile, affected version range, fix version, advisory IDs, and references grouped by type. When no lookup source has a vector, the summary prints the **scan's own vector** (marked `from the rl-protect scan`); a `cvss_warning` line means that vector does not produce the scan's score, so trust neither blindly.
 
 - **`exploit`** references — a PoC or weaponised exploit is publicly known; treat as an additional UPGRADED signal.
 - **`patch`** references — point to a fix commit or release tag; cross-check the URL's version against `fix_version` in the summary. If they disagree, use verdict `FIX_REVISED` and write the corrected version with `--fix-version-revised "{ver}"` (this field is what the report renders in the Fix column — `--notes` is not).
@@ -162,7 +163,7 @@ Do not repeat reference URLs in `--notes`; record your conclusion only ("vendor 
 
 For each lookup-bucket finding where `reachability == "in_triage"` (the assessor confirmed the package is imported but did not check specific call sites), grep for the vulnerable function identified in the CVE `label` field:
 
-**Collect, do not run, the `assess` commands in this step.** Every `python {plan.py} assess ...` block below names the FIELDS of one finding's reachability entry: its flags map one-to-one onto an `assess-batch` entry (`--state` to `state`, `--justification` to `justification`, `--detail` to `detail`, each `--call-site` to `call_sites`, `--confidence` to `confidence`, each `--taint-step` to `taint_path`, `--notes` to `notes`). Build the entry the block describes, keep it, and when the package's lookup-bucket findings are all decided write them together in ONE call at the END of this step (the block just before Step 4), immediately before the package's `triage-batch`.
+**Collect, do not run, the `assess` commands in this step.** Every `python {plan.py} assess ...` block below names the FIELDS of one finding's reachability entry: its flags map one-to-one onto an `assess-batch` entry (`--state` to `state`, `--justification` to `justification`, `--detail` to `detail`, each `--call-site` to `call_sites`, `--confidence` to `confidence`, each `--taint-step` to `taint_path`, `--entry-actor` to `entry_actor`, `--notes` to `notes`). Build the entry the block describes, keep it, and when the package's lookup-bucket findings are all decided write them together in ONE call at the END of this step (the block just before Step 4), immediately before the package's `triage-batch`.
 
 ```bash
 python {plan.py} finding \
@@ -183,8 +184,10 @@ Read `finding.label` and the CVE description from the `triage-lookup` summary to
 Only a code path that survives all three gates gets the grep + taint check below. Then grep the project source:
 
 ```
-Grep: {vulnerable_function_name}   (glob: **/*.py or **/*.js or **/*.rb)
+Grep: {vulnerable_function_name}   (glob: **/*.py or **/*.js or **/*.rb; Maven **/*.{java,kt,scala,groovy}; NuGet **/*.{cs,vb,fs})
 ```
+
+**Maven and NuGet: grep only, no taint check.** `{taint_check}` covers python, javascript and ruby only — neither its taint check nor `--trace-callers` covers JVM or .NET source. For a `pkg:maven` or `pkg:nuget` finding do not run it: take the grep-only branch (Exit 3) below without its caller trace, with `--detail` ending "(grep-only; taint check does not cover JVM/.NET)", so reachability is heuristic and no `entry_actor` is recorded.
 
 **If no call sites found:**
 ```text
@@ -290,15 +293,21 @@ python {taint_check} \
         --plan {plan_path} --manifest {manifest_id} --purl {purl} --cve {CVE-or-GHSA-ID} \
         --state exploitable \
         --detail "reachable across {searched_depth} call hop(s) from {actor} entry point {func} ({entry file:line}); intraprocedural taint missed it" \
+        --entry-actor {actor} \
         --call-site "{each caller_chains entry file:line}" \
         --taint-step "source:{entry file}:{entry line}:{actor} {func}" \
         --taint-step "sink:{sink file}:{sink line}:{vulnerable_function_name}"
     ```
+    **Always pass `--entry-actor` (or `entry_actor` in an `assess-batch` entry) whenever the caller
+    trace reached an entry point and the finding stays `exploitable`** — the top entry point's
+    `actor`. It is what the CVSS environmental re-score derives its privilege and attack-vector
+    metrics from; you never choose those metrics yourself.
   - **`reached_entry: true` but every entry point is operator/admin-controlled (`operator_cli` /
     `admin_web`) AND the threat model designates that class trusted** — same trust-boundary rule as
     the taint-`exploitable` branch above: record `not_affected` / `vulnerable_code_cannot_be_controlled_by_adversary`,
     keeping the chain as evidence. Without such a threat-model clause, treat an admin/operator-only
-    path as reachable-but-lower-severity: `exploitable` with `--severity-adjustment DOWNGRADED`.
+    path as reachable-but-lower-severity: `exploitable` with `--severity-adjustment DOWNGRADED`, and
+    pass `--entry-actor admin_web` / `operator_cli`.
   - **`reached_entry: false`** (no caller path reaches any entry point within `--max-depth`; all
     callers are internal/test) — now you have *interprocedural* evidence, not just intra-function.
     Keep `no_tainted_dataflow_to_sink`, but strengthen the detail so the note records the deeper check:
@@ -314,8 +323,8 @@ python {taint_check} \
 
   The same trace also runs in the **opengrep-unavailable (exit 3) grep-only** branch above: there the
   default stays the conservative `exploitable`, but run `--trace-callers` to attach the entry point +
-  actor to `--detail`/`--taint-step` and to set `--severity-adjustment` from the actor (untrusted →
-  `UPGRADED`, admin/operator-only → `DOWNGRADED`). Do not flip to `not_affected` on a
+  actor to `--detail`/`--taint-step`, to record it as `entry_actor`, and to set `--severity-adjustment`
+  from the actor (untrusted → `UPGRADED`, admin/operator-only → `DOWNGRADED`). Do not flip to `not_affected` on a
   `reached_entry: false` in the grep-only branch — with no taint signal at all, absence of a traced
   entry path is too weak to clear the finding.
 
@@ -333,6 +342,8 @@ Valid `--justification` values (required when `--state not_affected`):
 ```
 Grep: import {package_name}   (glob: **/*.py or **/*.js or **/*.rb — match the ecosystem's import/require syntax, e.g. `from {package_name} import`, `require\(['"]?{package_name}`)
 ```
+
+Maven code imports Java packages, not artifacts: grep `**/*.{java,kt,scala,groovy}` for `import {group}.` (the Java package usually starts with the groupId). NuGet code imports namespaces: grep `**/*.{cs,vb,fs}` for `using {Id}`, `Imports {Id}`, `open {Id}`. Many of these packages load with no import (logging backends, JDBC drivers, anything wired by config or reflection), so for a `pkg:maven` / `pkg:nuget` package use `component_not_present` below only when you know its real namespace and it appears nowhere; otherwise record `exploitable` with `--detail "no import found; the namespace of {package} is not known"`.
 
 - **If import/usage sites are found**, record them as the call-site evidence (weaker than a specific-function hit, but still real reachability evidence — do not leave `call_sites` empty):
   ```text
@@ -364,7 +375,7 @@ Grep: import {package_name}   (glob: **/*.py or **/*.js or **/*.rb — match the
 cat > {tmp_dir}/assess-batch.json << 'EOF'
 [
   {"manifest_id":"{manifest_id}","purl":"{purl}","cve":"{CVE-or-GHSA-ID}",
-   "assessment":{"state":"{exploitable|not_affected}","justification":"<vex justification, or null>","detail":"{one sentence}","call_sites":["{file:line}"],"confidence":"{heuristic|taint_confirmed}","taint_path":["source:{file}:{line}:{actor} {func}","sink:{file}:{line}:{func}"],"notes":"{one sentence}"}}
+   "assessment":{"state":"{exploitable|not_affected}","justification":"<vex justification, or null>","detail":"{one sentence}","call_sites":["{file:line}"],"confidence":"{heuristic|taint_confirmed}","taint_path":["source:{file}:{line}:{actor} {func}","sink:{file}:{line}:{func}"],"entry_actor":"{actor}","notes":"{one sentence}"}}
 ]
 EOF
 
@@ -373,7 +384,7 @@ python {plan.py} assess-batch \
     --data-file {tmp_dir}/assess-batch.json
 ```
 
-Omit `taint_path` when there is no taint chain and `confidence` when it stays the default `heuristic`.
+Omit `taint_path` when there is no taint chain and `confidence` when it stays the default `heuristic`. **Include `entry_actor` (inside `assessment`) on every `exploitable` entry whose caller trace reached an entry point** — the top entry point's `actor`; omit it otherwise (it is refused on a non-exploitable entry). A top-level `entry_actor` outside `assessment` is refused.
 
 ---
 
@@ -417,6 +428,30 @@ python {plan.py} triage-batch \
 ```
 
 Do not repeat source data, CVSS scores, or version ranges in `notes` — those are already stored by `triage-lookup`. Notes should explain your reasoning only. Use plain ASCII — no em dashes, curly quotes, or other non-ASCII punctuation.
+
+**CVSS environmental re-score from the threat model (only when a threat model is set).** The report shows each exploitable CVE's CVSS 3.x **environmental** score beside its base score. It is computed by a script, never by you: the privilege / attack-vector metrics come from the `entry_actor` you recorded in Step 3, and the only metrics you add are the ones the **threat model explicitly speaks to**. Add them as `env_metrics` in the finding's triage entry:
+
+```json
+"triage": {
+  "verdict": "CONFIRMED", "severity_adjustment": "UNCHANGED", "notes": "...",
+  "env_metrics": [
+    {"metric": "CR", "to": "L", "reason": "the service stores no confidential data",
+     "quote": "No customer data or secrets are stored on this host"}
+  ]
+}
+```
+
+- `quote` must be **copied verbatim** from the threat model (`plan.py modeling`); `plan.py` refuses a quote it can't find, and the report drops a metric whose quote a later threat-model edit removed. Never paraphrase, never combine clauses.
+- Valid metrics: `MAV MAC MPR MUI MS MC MI MA` (modified base metrics) and `CR IR AR` (security requirements). Values are the CVSS 3.1 letters (`MAV`: N/A/L/P; `MPR`: N/L/H; `CR`: L/M/H; ...).
+- **Spec-correct mappings — apply only these:**
+  - `MAV` changes only when the threat model says the **delivery channel itself is absent** (e.g. "the parser only reads files from the local disk; nothing it parses comes from the network" -> `MAV:L`). "No inbound network" alone does **not** lower `MAV`: client-side and parsed-input bugs still arrive over the network. A routed corporate network is still `N`, never `A`.
+  - `CR` / `IR` / `AR` state how much the asset matters to the business ("stores no confidential data" -> `CR:L`; "availability-critical payment path" -> `AR:H`). They are **never** set from "sandboxed" or "containerised"; containment is not a requirement.
+  - Do not set `MPR` or `MAV` to express who reaches the code: that is the `entry_actor`'s job, and the caller trace wins over a threat-model metric on the same metric.
+  - A finding you record `not_affected` gets no environmental score; do not add `env_metrics` to it.
+- Add no `env_metrics` when the threat model says nothing specific about this CVE's attack channel or the affected asset. Omitting them is the default.
+- `env_metrics: []` clears them. Single-finding form: `plan.py triage ... --env-json '[...]'`.
+
+The environmental score is **informational**: it does not change the package badge, counts or `severity_adjustment`. Keep choosing `severity_adjustment` from the signals in the Verdict reference; if the environmental score moves the other way, say so in `notes` (competing-signals rule).
 
 **Competing signals rule:** When both UPGRADED and DOWNGRADED signals are present simultaneously, your `--notes` must acknowledge both sides and explain which outweighs the other. Silently ignoring a signal is not acceptable. Example: if exploit references are present but reachability is `not_affected`, write "exploit references present but not_affected reachability takes precedence — vulnerable code path is never invoked." If a vendor advisory limits scope but EPSS is high, explain why you chose the direction you did.
 
@@ -665,7 +700,7 @@ Do not upgrade anything here — this only evaluates the previews. If the user c
 
 **`DOWNGRADED` signals (any one is sufficient):**
 - EPSS score < 0.01 — very low probability of in-the-wild exploitation
-- NVD CVSS is materially lower than rl-protect's CVSS (≥ 2.0 point difference)
+- NVD CVSS is materially lower than rl-protect's CVSS (≥ 2.0 point difference) — only when NVD data is present (`NVD_API_KEY` set)
 - Reachability is `not_affected` per the assessor and no external source contradicts it
 - A `vendor_advisory` or `mitigation` reference documents a workaround or scope restriction that prevents exploitation in default configurations
 - **The caller trace (Step 3) found the sink reachable only from an `admin_web` or `operator_cli` entry point** — the path exists but requires an already-privileged actor (an admin session or local operator running the CLI), so the practical attack surface is much smaller than an anonymous route

@@ -129,7 +129,7 @@ Map every user request to a script invocation using this table. There are no exc
 | Dependency tree visualization, show me the tree, explore transitive deps | `deptree.py` |
 | Who uses this package, what depends on X, how did this get in my tree | `deptree.py --reverse` |
 | Behavior diff, what changed between versions, version update risk, tampering between releases | `diff-behavior.py` |
-| Missing packages, scan failures | `interpret.py errors` |
+| Missing packages, scan failures, Maven dependencies not assessed | `interpret.py errors` |
 | Scan warnings, dependency confusion, a private package found on the public registry | `interpret.py warnings` |
 
 For a specific package risk summary, run all three:
@@ -158,7 +158,8 @@ Listed here for reference only. Do not use this to read or interpret the report 
 
 ```
 analysis.report.packages[]
-  .purl                          — package identifier (type/name@version)
+  .purl                          — package identifier (type/name@version; Maven
+                                   type/group/artifact@version, NuGet id lowercased)
   .downloads                     — total download count (popularity signal)
   .dependents                    — number of packages that depend on this one
   .dependencies[]                — list of direct dependency PURLs

@@ -1,6 +1,6 @@
 ---
 name: rl-protect-scan
-description: "Supply chain security gate. MUST be invoked BEFORE running any install command (npm install, pip install, gem install), before editing manifest/lock files (package.json, requirements.txt, pyproject.toml, Gemfile), before writing imports/requires for packages not already in the project, and before recommending packages. Also invoke when updating or downgrading package versions. This skill scans packages with rl-protect and gates the action on the result. Never skip — invoke proactively even if the user did not ask for a scan."
+description: "Supply chain security gate. MUST be invoked BEFORE running any install command (npm install, yarn add, pip install, gem install, nuget install, dotnet add package, mvn dependency commands), before editing manifest/lock files (package.json, yarn.lock, requirements.txt, pyproject.toml, Gemfile, pom.xml, packages.config), before writing imports/requires for packages not already in the project, and before recommending packages. Also invoke when updating or downgrading package versions. This skill scans packages with rl-protect and gates the action on the result. Never skip — invoke proactively even if the user did not ask for a scan."
 ---
 
 ## Dependency security (rl-protect)
@@ -21,8 +21,8 @@ Scanning is a hard gate. Every package must be scanned and pass **before** any i
 
 **This workflow applies whenever you are about to:**
 
-* Run any install or dependency resolution command (`npm install`, `pip install`, `gem install`)
-* Add, update, or remove entries in a manifest or lock file (`package.json`, `requirements.txt`, `pyproject.toml`, `Gemfile`)
+* Run any install or dependency resolution command (`npm install`, `yarn add`, `pip install`, `gem install`, `nuget install`, `dotnet add package`, a `mvn` command that adds or changes dependencies)
+* Add, update, or remove entries in a manifest or lock file (`package.json`, `yarn.lock`, `requirements.txt`, `pyproject.toml`, `Gemfile`, `pom.xml`, `packages.config`)
 * Write code that imports or requires a package not already in the project
 * Recommend a package to the user as a solution to a problem
 * Scaffold a new project that includes dependencies (e.g. framework starters, boilerplate generators)
@@ -77,7 +77,7 @@ Do not select a profile on the user's behalf. If no profile is specified, scan w
 
 **Single new package:**
 
-Scan an open source package PURL before it is used by the project.
+Scan an open source package PURL before it is used by the project. Maven and NuGet PURLs are `pkg:maven/{group}/{artifact}@{version}` and `pkg:nuget/{lowercased id}@{version}` (rl-protect 1.3.0 or newer).
 
 ```bash
 rl-protect scan pkg:{type}/{package}@{version} \
@@ -98,11 +98,14 @@ rl-protect scan pkg:{type}/{package}@{version},... \
 **Full manifest scan:**
 
 Scan a package manifest or lock file to assess supply chain risks. **Prefer the lock file** when one
-exists (`package-lock.json`/`pnpm-lock.yaml`, `poetry.lock`/`uv.lock`, `Gemfile.lock`) — it pins every
+exists (`package-lock.json`/`pnpm-lock.yaml`/`yarn.lock`, `poetry.lock`/`uv.lock`, `Gemfile.lock`) — it pins every
 dependency to an exact resolved version. To include transitive dependencies add `transitive` to the
 scope (`--check-deps=release,transitive`); on a lock that walk is cheap and exact (pre-resolved
 entries, no network re-resolution). For a full audit of an existing project directory, use the
-`rl-protect-audit` skill, which auto-discovers and prefers lock files for you.
+`rl-protect-audit` skill, which auto-discovers and prefers lock files for you. `pom.xml` and
+`packages.config` need rl-protect 1.3.0 or newer. A `pom.xml` dependency whose version comes from a
+parent or BOM missing from the local Maven repository (`~/.m2/repository`) is printed as
+`NOT ASSESSED`: it did not pass — report it and do not proceed on it.
 
 ```bash
 rl-protect scan {path-to-manifest-or-lock-file} \

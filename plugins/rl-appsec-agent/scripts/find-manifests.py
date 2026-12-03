@@ -30,9 +30,9 @@ Two verbs:
       the command that regenerates the lock. JSON object:
         {ecosystem, lock, source_manifest, lock_regen}
 
-Only files the scanner parses today are eligible (npm package-lock.json / pnpm-lock.yaml,
-PyPI poetry.lock / uv.lock, gem Gemfile.lock, plus the already-supported source manifests). Files
-still in development (yarn.lock, Pipfile, Maven, NuGet, Bun) are intentionally ignored.
+Only files the scanner parses are eligible (npm package-lock.json / pnpm-lock.yaml / yarn.lock,
+PyPI poetry.lock / uv.lock, gem Gemfile.lock, the source manifests; Maven and NuGet need
+rl-protect 1.3.0). Files still in development (Pipfile, Bun) are intentionally ignored.
 
 Pure stdlib, no plan DB — discovery runs *before* a plan exists.
 """
@@ -62,7 +62,7 @@ ECOSYSTEMS: dict[str, dict] = {
             {"file": "poetry.lock", "source": "pyproject.toml", "regen": "poetry lock"},
             {"file": "uv.lock", "source": "pyproject.toml", "regen": "uv lock"},
         ],
-        "manifests": ["pyproject.toml", "setup.cfg", "requirements.txt"],
+        "manifests": ["pyproject.toml", "setup.cfg", "requirements.txt", "*requirements*.txt"],
     },
     "npm": {
         "locks": [
@@ -70,6 +70,7 @@ ECOSYSTEMS: dict[str, dict] = {
              "regen": "npm install --package-lock-only"},
             {"file": "pnpm-lock.yaml", "source": "package.json",
              "regen": "pnpm install --lockfile-only"},
+            {"file": "yarn.lock", "source": "package.json", "regen": None},
         ],
         "manifests": ["package.json"],
     },
@@ -79,6 +80,8 @@ ECOSYSTEMS: dict[str, dict] = {
         ],
         "manifests": ["Gemfile", "*.gemspec"],
     },
+    "maven": {"locks": [], "manifests": ["pom.xml"], "min_rl_protect": (1, 3, 0)},
+    "nuget": {"locks": [], "manifests": ["packages.config"], "min_rl_protect": (1, 3, 0)},
 }
 
 # Lock filename -> (ecosystem, source manifest, regen command). Derived from ECOSYSTEMS so the two
@@ -126,7 +129,7 @@ def _choose(directory: Path, eco: str, present: set[str]) -> "dict | None":
                 if other["file"] != lock["file"] and other["file"] in present:
                     superseded.append(other["file"])
             for m in spec["manifests"]:
-                hit = _match(present, m)
+                hit = _match(present.difference(superseded), m)
                 if hit:
                     superseded.append(hit)
             return {
@@ -141,15 +144,14 @@ def _choose(directory: Path, eco: str, present: set[str]) -> "dict | None":
             }
 
     # 2) No lock — fall back to the highest-priority source manifest present.
-    chosen: "str | None" = None
+    matched: list[str] = []
     for m in spec["manifests"]:
-        hit = _match(present, m)
-        if hit and chosen is None:
-            chosen = hit
-        elif hit:
-            superseded.append(hit)
-    if chosen is None:
+        hit = _match(present.difference(matched), m)
+        if hit:
+            matched.append(hit)
+    if not matched:
         return None
+    chosen, superseded = matched[0], matched[1:]
     return {
         "ecosystem": eco,
         "root": str(directory),
@@ -166,15 +168,76 @@ def _choose(directory: Path, eco: str, present: set[str]) -> "dict | None":
 # discover
 # ---------------------------------------------------------------------------
 
-def discover(project: Path) -> list[dict]:
+def _version_parts(value: object) -> "tuple[int, ...] | None":
+    match = re.search(r"(\d+(?:\.\d+)+)", str(value or ""))
+    return tuple(int(part) for part in match.group(1).split(".")) if match else None
+
+
+def _offered(spec: dict, installed: "tuple[int, ...] | None") -> bool:
+    minimum = spec.get("min_rl_protect")
+    if not minimum:
+        return True
+    if installed is None:
+        return False
+    width = max(len(minimum), len(installed))
+    return installed + (0,) * (width - len(installed)) >= tuple(minimum) + (0,) * (width - len(minimum))
+
+
+def withheld_manifest(name: str, rl_protect_version: "str | None" = None) -> bool:
+    installed = _version_parts(rl_protect_version)
+    return any(not _offered(spec, installed) and any(fnmatch.fnmatch(name, m) for m in spec["manifests"])
+               for spec in ECOSYSTEMS.values())
+
+
+_MAVEN_MODULES = re.compile(r"<modules>(.*?)</modules>", re.S)
+_MAVEN_MODULE = re.compile(r"<module>\s*([^<]{1,500}?)\s*</module>")
+_MAVEN_FIXTURE_DIRS = (("src", "test", "resources"), ("src", "it"), ("archetype-resources",))
+
+
+def _maven_fixture(pom: Path, project: Path) -> bool:
+    parts = pom.parent.relative_to(project).parts
+    return any(parts[i:i + len(seq)] == seq for seq in _MAVEN_FIXTURE_DIRS for i in range(len(parts)))
+
+
+def _maven_module_poms(pom: Path) -> set[str]:
+    text = re.sub(r"<!--.*?-->", "", _read(pom), flags=re.S)
+    found: set[str] = set()
+    for block in _MAVEN_MODULES.findall(text):
+        for name in _MAVEN_MODULE.findall(block):
+            target = pom.parent / name
+            if target.suffix.lower() != ".xml":
+                target = target / "pom.xml"
+            found.add(os.path.normcase(os.path.abspath(target)))
+    found.discard(os.path.normcase(os.path.abspath(pom)))
+    return found
+
+
+def _without_maven_modules(entries: list[dict], project: Path) -> list[dict]:
+    kept = [e for e in entries if e["ecosystem"] != "maven" or not _maven_fixture(Path(e["scan_target"]), project)]
+    poms = {os.path.normcase(os.path.abspath(e["scan_target"])): Path(e["scan_target"]) for e in kept if e["ecosystem"] == "maven"}
+    modules = {key: _maven_module_poms(pom) & set(poms) for key, pom in poms.items()}
+    listed = set().union(*modules.values()) if modules else set()
+    reachable: set[str] = set()
+    pending = [key for key in poms if key not in listed]
+    while pending:
+        for module in modules[pending.pop()] - reachable:
+            reachable.add(module)
+            pending.append(module)
+    return [e for e in kept
+            if e["ecosystem"] != "maven" or os.path.normcase(os.path.abspath(e["scan_target"])) not in reachable]
+
+
+def discover(project: Path, rl_protect_version: "str | None" = None) -> list[dict]:
     """Walk `project` and return one preferred scan target per (ecosystem, directory)."""
+    installed = _version_parts(rl_protect_version)
+    ecosystems = [eco for eco, spec in ECOSYSTEMS.items() if _offered(spec, installed)]
     out: list[dict] = []
     for dirpath, dirnames, filenames in os.walk(project):
         # Prune vendor/build dirs in place, and keep the walk deterministic.
         dirnames[:] = sorted(d for d in dirnames if d not in _PRUNE and not d.startswith(".rl-protect"))
         present = set(filenames)
         here = Path(dirpath)
-        for eco in ECOSYSTEMS:
+        for eco in ecosystems:
             entry = _choose(here, eco, present)
             if entry:
                 # Artifact selection is PyPI-only, so npm/gem targets carry an explicit null rather
@@ -183,12 +246,40 @@ def discover(project: Path) -> list[dict]:
                 out.append(entry)
     # Deterministic ordering: by root, then ecosystem.
     out.sort(key=lambda e: (e["root"], e["ecosystem"]))
-    return out
+    return _without_maven_modules(out, project)
 
 
 # ---------------------------------------------------------------------------
 # source-of (reverse map for the remediator)
 # ---------------------------------------------------------------------------
+
+YARN_CLASSIC_REGEN = "yarn install --ignore-scripts --non-interactive --modules-folder {tmp_dir}/yarn-modules"
+YARN_BERRY_REGEN = "corepack yarn install --mode=update-lockfile"
+_YARN_RC_FILES = (".yarnrc", ".yarnrc.yml")
+_YARN_REPO_CODE_KEYS = ("yarnpath", "yarn-path", "plugins")
+
+
+def yarn_lock_regen(lock_path: Path) -> dict:
+    for folder in (lock_path.parent, *lock_path.parent.parents):
+        for name in _YARN_RC_FILES:
+            text = _read(folder / name).lower()
+            if any(key in text for key in _YARN_REPO_CODE_KEYS):
+                return {"regen": None, "flavour": None, "reason": f"{folder / name} makes yarn run code from the repository"}
+    try:
+        manager = str(json.loads(_read(lock_path.parent / "package.json") or "{}").get("packageManager") or "")
+    except (ValueError, AttributeError):
+        manager = ""
+    head = _read(lock_path, 4_000)
+    if "# yarn lockfile v1" in head:
+        if manager.startswith("yarn@") and not manager.startswith("yarn@1."):
+            return {"regen": None, "flavour": "classic", "reason": "package.json names a yarn other than 1.x as its packageManager"}
+        return {"regen": YARN_CLASSIC_REGEN, "flavour": "classic", "reason": ""}
+    if not re.search(r"^__metadata:", head, re.M):
+        return {"regen": None, "flavour": None, "reason": f"{lock_path.name} is not a yarn lockfile"}
+    if not re.match(r"^yarn@([2-9]|[1-9]\d)", manager):
+        return {"regen": None, "flavour": "berry", "reason": "package.json names no yarn 2 or newer packageManager"}
+    return {"regen": YARN_BERRY_REGEN, "flavour": "berry", "reason": ""}
+
 
 def source_of(lock_path: Path) -> "dict | None":
     """Given a lock file, return its paired source manifest + regen command, or None if not a known
@@ -202,7 +293,7 @@ def source_of(lock_path: Path) -> "dict | None":
         "lock": str(lock_path),
         "source_manifest": str(src) if src.exists() else None,
         "source_manifest_name": info["source"],
-        "lock_regen": info["regen"],
+        "lock_regen": yarn_lock_regen(lock_path)["regen"] if lock_path.name == "yarn.lock" else info["regen"],
     }
 
 
@@ -476,6 +567,8 @@ def main(argv=None) -> int:
 
     d = sub.add_parser("discover", help="List the preferred scan target per ecosystem-root.")
     d.add_argument("--project", required=True, help="Project directory to scan.")
+    d.add_argument("--rl-protect-version", default=None,
+                   help="Installed rl-protect version; Maven and NuGet targets need 1.3.0 or newer.")
 
     s = sub.add_parser("source-of", help="Paired source manifest + lock regen command for a lock file.")
     s.add_argument("--lock", required=True, help="Path to a lock file.")
@@ -500,7 +593,7 @@ def main(argv=None) -> int:
         if not project.is_dir():
             print(f"Error: not a directory: {project}", file=sys.stderr)
             return 2
-        print(json.dumps(discover(project), indent=2))
+        print(json.dumps(discover(project, args.rl_protect_version), indent=2))
         return 0
 
     if args.cmd == "source-of":

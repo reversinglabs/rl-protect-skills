@@ -90,6 +90,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import layout  # noqa: E402
+import cvss_calc  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
@@ -107,6 +108,7 @@ DEVELOP_ONLY_PRIORITY_FLOOR = 2
 TRIAGE_ALLOWED = {
     "triaged_at", "verdict", "severity_adjustment", "cvss", "epss", "exploit",
     "affected_range", "fix_version", "fix_version_revised", "sources", "notes",
+    "env_metrics",
 }
 SOURCE_ALLOWED   = {"name", "url", "advisory_id", "cvss", "epss", "severity", "affected_range", "fix_version", "error", "references", "git_fix_commits"}
 CVSS_ALLOWED     = {"version", "score", "vector"}
@@ -176,6 +178,9 @@ REACHABILITY_JUSTIFICATIONS = {
     "vulnerable_code_not_present",
 }
 REACHABILITY_CONFIDENCE = {"heuristic", "taint_confirmed"}
+# The most-untrusted actor taint-check.py --trace-callers reached the sink from; drives the
+# reachability-derived CVSS environmental metrics (cvss_calc._ACTOR_RULES).
+ENTRY_ACTORS = cvss_calc.ENTRY_ACTORS
 _TAINT_STEP_ROLES = {"source", "step", "sink"}
 REMEDIATE_ALLOWED = {
     "remediated_at", "status", "action", "old_version", "new_version",
@@ -254,6 +259,14 @@ def _qualified_like(purl: str) -> str:
     """The LIKE pattern for "this purl, carrying a ?qualifier": the purl's own `%`, `_` and `\\` are
     literal (`my_pkg` must never match `myXpkg`); pair it with ESCAPE '\\'."""
     return purl.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "?%"
+
+
+def _package_row_by_purl(conn: sqlite3.Connection, manifest_id: str, purl: str, columns: str) -> "sqlite3.Row | None":
+    base = purl.split("?")[0]
+    return conn.execute(
+        f"SELECT {columns} FROM packages WHERE manifest_id=? AND (purl=? OR instr(purl,?)>0) "
+        "ORDER BY CASE WHEN purl=? THEN 0 WHEN purl LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END LIMIT 1",
+        (manifest_id, purl, base, purl, _qualified_like(base))).fetchone()
 
 
 def _open_db(path: Path) -> sqlite3.Connection:
@@ -563,6 +576,41 @@ def _pkg_name_from_purl(purl: str) -> "str | None":
     return name or None
 
 
+def _advisory_pkg_name(purl: str) -> "str | None":
+    ecosystem, name, _version = _parse_purl(purl)
+    name = urllib.parse.unquote(name)
+    if ecosystem != "maven":
+        return name or None
+    group, _, artifact = name.rpartition("/")
+    return f"{group}:{artifact}" if group and artifact else None
+
+
+def _advisory_name_key(ecosystem: str, name: str) -> str:
+    key = (name or "").strip().lower()
+    if ecosystem == "pypi":
+        return re.sub(r"[-_.]+", "-", key)
+    return key
+
+
+_ADVISORY_ECOSYSTEMS = {
+    "pypi":  {"pypi", "pip"},
+    "npm":   {"npm"},
+    "gem":   {"rubygems"},
+    "maven": {"maven"},
+    "nuget": {"nuget"},
+}
+
+
+def _advisory_names_package(package: dict, pkg_name: "str | None", ecosystem: str) -> bool:
+    if not pkg_name or not isinstance(package, dict):
+        return False
+    ecosystem = (ecosystem or "").lower()
+    spellings = _ADVISORY_ECOSYSTEMS.get(ecosystem, {ecosystem} if ecosystem else None)
+    if spellings and (package.get("ecosystem") or "").lower() not in spellings:
+        return False
+    return _advisory_name_key(ecosystem, package.get("name")) == _advisory_name_key(ecosystem, pkg_name)
+
+
 def _ecosystem_from_purl(purl: str) -> str:
     """pkg:pypi/... → 'pypi'; pkg:npm/... → 'npm'."""
     if ":" not in purl:
@@ -575,8 +623,30 @@ def _ecosystem_from_purl(purl: str) -> str:
 # ---------------------------------------------------------------------------
 
 _RETRY_ON = {429, 503}
+_NVD_API_HOST = "services.nvd.nist.gov"
 _MAX_RETRIES = 3
 _BACKOFF_BASE = 1.5
+
+
+_GITHUB_TOKEN_UNSET = object()
+_github_token_cache: object = _GITHUB_TOKEN_UNSET
+
+
+def _github_token() -> "str | None":
+    """GITHUB_TOKEN, GH_TOKEN, or the GitHub CLI's own login (LOCAL PATCH)."""
+    global _github_token_cache
+    if _github_token_cache is _GITHUB_TOKEN_UNSET:
+        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+        if not token:
+            try:
+                import subprocess
+                done = subprocess.run(["gh", "auth", "token", "--hostname", "github.com"], capture_output=True, text=True,
+                                      stdin=subprocess.DEVNULL, timeout=5)
+                token = done.stdout.strip() if done.returncode == 0 else None
+            except (OSError, subprocess.SubprocessError):
+                token = None
+        _github_token_cache = token or None
+    return _github_token_cache  # type: ignore[return-value]
 
 
 def _http_get(url: str, extra_headers: "dict | None" = None) -> "tuple[dict | list | None, str | None]":
@@ -590,9 +660,14 @@ def _http_get(url: str, extra_headers: "dict | None" = None) -> "tuple[dict | li
         "Accept": "application/vnd.github+json, application/json",
         "User-Agent": "rl-protect-plan/1.0",
     }
-    token = os.environ.get("GITHUB_TOKEN")
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
+    host = urllib.parse.urlparse(url).hostname
+    # LOCAL PATCH: an NVD request is never retried; each one takes its own slot of the shared budget.
+    retry_on = frozenset() if host == _NVD_API_HOST else _RETRY_ON
+    # SECURITY: the GitHub credential goes to GitHub only (LOCAL PATCH).
+    if host == "api.github.com":
+        token = _github_token()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
     if extra_headers:
         headers.update(extra_headers)
 
@@ -603,12 +678,14 @@ def _http_get(url: str, extra_headers: "dict | None" = None) -> "tuple[dict | li
             with urllib.request.urlopen(req, timeout=15) as resp:
                 return json.loads(resp.read().decode("utf-8")), None
         except urllib.error.HTTPError as exc:
-            if exc.code in _RETRY_ON and attempt < _MAX_RETRIES:
+            if exc.code in retry_on and attempt < _MAX_RETRIES:
                 retry_after = exc.headers.get("Retry-After", "")
+                # A Retry-After may lengthen the wait, never shorten it below the backoff (LOCAL PATCH).
+                wait = delay + random.uniform(0.0, 0.5)
                 try:
-                    wait = float(retry_after)
+                    wait = max(wait, float(retry_after))
                 except (ValueError, TypeError):
-                    wait = delay + random.uniform(0.0, 0.5)
+                    pass
                 print(
                     f"  HTTP {exc.code} from {url[:70]} — "
                     f"retry {attempt + 1}/{_MAX_RETRIES} in {wait:.1f}s",
@@ -627,6 +704,208 @@ def _http_get(url: str, extra_headers: "dict | None" = None) -> "tuple[dict | li
 
     # Unreachable; must not reference exc, which is unbound after the except block
     return None, "HTTP error (max retries exceeded)"
+
+
+# LOCAL PATCH: every triage-lookup process of a project shares one NVD budget, its 429 pause and a day-long answer cache; nothing here may fail a lookup.
+
+_NVD_WINDOW_SECONDS = 30.0
+_NVD_LIMIT_ANONYMOUS = 5
+_NVD_LIMIT_WITH_KEY = 50
+_NVD_MAX_WAIT_SECONDS = 45.0
+_ADVISORY_CACHE_TTL_SECONDS = 24 * 3600
+_STATE_LOCK_TIMEOUT_SECONDS = 30.0
+_CLOCK_SLACK_SECONDS = 1.0
+_NVD_SKIPPED_ANONYMOUS = "skipped: NVD rate limit (set NVD_API_KEY for 50 requests per 30 s)"
+_NVD_SKIPPED_WITH_KEY = "skipped: NVD rate limit (50 requests per 30 s with NVD_API_KEY)"
+_NVD_SKIPPED_UNUSABLE = "skipped: the shared NVD request budget could not be read or locked"
+_NVD_SKIPPED_OPT_IN = "skipped: NVD is opt-in; set NVD_API_KEY to include it"
+
+
+def _scored_cvss(cvss) -> "dict | None":
+    """A source's cvss with a score, or None. A vector-only entry (OSV) gets its 3.x base score
+    computed from the vector; one we can't score (4.0, 2.0, malformed) is not usable as a score."""
+    if not isinstance(cvss, dict):
+        return None
+    if cvss.get("score") is not None:
+        return cvss
+    computed = cvss_calc.base_score(cvss_calc.parse_vector(cvss.get("vector")))
+    return {**cvss, "score": computed} if computed is not None else None
+
+
+def _advisory_state_dir(plan_path: Path) -> Path:
+    """<project>/.rl-protect/cache/advisories for a plan at <project>/.rl-protect/plan/*.db."""
+    plan_dir = plan_path.resolve().parent
+    root = plan_dir.parent if plan_dir.name == "plan" else plan_dir
+    return root / "cache" / "advisories"
+
+
+def _lock_first_byte(handle) -> None:
+    handle.seek(0)
+    if os.name == "nt":
+        import msvcrt
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock_first_byte(handle) -> None:
+    handle.seek(0)
+    if os.name == "nt":
+        import msvcrt
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+class _StateLock:
+    """A cross-process OS file lock; the OS releases it when its holder exits or dies."""
+
+    def __init__(self, directory: Path):
+        self.path = directory / "nvd-requests.lock"
+        self.handle = None
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(self.path, "a+b")
+        deadline = time.monotonic() + _STATE_LOCK_TIMEOUT_SECONDS
+        while True:
+            try:
+                _lock_first_byte(handle)
+                self.handle = handle
+                return self
+            except OSError:
+                if time.monotonic() > deadline:
+                    handle.close()
+                    raise TimeoutError("advisory request lock is held")
+            time.sleep(0.05)
+
+    def __exit__(self, *exc):
+        try:
+            _unlock_first_byte(self.handle)
+        except OSError:
+            pass  # closing the handle below releases the lock anyway
+        finally:
+            self.handle.close()
+        return False
+
+
+def _load_state_json(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def _store_state_json(path: Path, value) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.{random.getrandbits(32):08x}.tmp")
+    try:
+        temporary.write_text(json.dumps(value), encoding="utf-8")
+        os.replace(temporary, path)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _nvd_state(state_file: Path, now: float) -> "tuple[list, float]":
+    """The requests sent in the current window and the pause; stamps from a clock moved backwards are dropped."""
+    state = _load_state_json(state_file, {})
+    if not isinstance(state, dict):
+        state = {}
+    sent = [stamp for stamp in state.get("sent", [])
+            if isinstance(stamp, (int, float)) and 0 <= now - stamp < _NVD_WINDOW_SECONDS
+            or isinstance(stamp, (int, float)) and now < stamp <= now + _CLOCK_SLACK_SECONDS]
+    try:
+        paused_until = float(state.get("paused_until") or 0)
+    except (TypeError, ValueError):
+        paused_until = 0.0
+    if paused_until > now + _NVD_WINDOW_SECONDS + _CLOCK_SLACK_SECONDS:
+        paused_until = 0.0
+    return sent, paused_until
+
+
+def _nvd_slot(state_dir: Path, keyed: bool, max_wait: float = _NVD_MAX_WAIT_SECONDS) -> "str | None":
+    """None once a request may be sent (and is counted); otherwise the reason NVD is skipped."""
+    limit = _NVD_LIMIT_WITH_KEY if keyed else _NVD_LIMIT_ANONYMOUS
+    state_file = state_dir / "nvd-requests.json"
+    started = time.monotonic()
+    while True:
+        try:
+            with _StateLock(state_dir):
+                now = time.time()
+                sent, paused_until = _nvd_state(state_file, now)
+                if now >= paused_until and len(sent) < limit:
+                    sent.append(now)
+                    _store_state_json(state_file, {"sent": sent, "paused_until": paused_until})
+                    return None
+                wait = max(paused_until - now, (min(sent) + _NVD_WINDOW_SECONDS - now) if len(sent) >= limit else 0.0)
+        except (TimeoutError, OSError):
+            return _NVD_SKIPPED_UNUSABLE
+        wait = max(wait, 0.05)
+        if time.monotonic() - started + wait > max_wait:
+            return _NVD_SKIPPED_WITH_KEY if keyed else _NVD_SKIPPED_ANONYMOUS
+        time.sleep(wait)
+
+
+def _pause_nvd(state_dir: Path) -> None:
+    """NVD refused a request: no process sends another until the window has passed."""
+    try:
+        with _StateLock(state_dir):
+            state_file = state_dir / "nvd-requests.json"
+            now = time.time()
+            sent, paused_until = _nvd_state(state_file, now)
+            _store_state_json(state_file, {"sent": sent, "paused_until": max(paused_until, now + _NVD_WINDOW_SECONDS)})
+    except (TimeoutError, OSError):
+        pass  # an unrecorded pause only lets the next lookup try NVD and be refused
+
+
+def _nvd_get(state_dir: Path, url: str, headers: "dict | None") -> "tuple[dict | list | None, str | None]":
+    skipped = _nvd_slot(state_dir, keyed=bool(headers))
+    if skipped:
+        return None, skipped
+    data, err = _http_get(url, headers)
+    if err == "HTTP 429":
+        _pause_nvd(state_dir)
+    return data, err
+
+
+def _is_empty_advisory_answer(data) -> bool:
+    """A 200 that says "no record yet"; never cached, so a record published later the same day is seen."""
+    if data in ([], {}, None):
+        return True
+    if isinstance(data, dict):
+        for field in ("vulnerabilities", "data"):
+            if field in data and not data[field]:
+                return True
+    return False
+
+
+def _cache_entry_age(entry, url: str) -> "float | None":
+    if not isinstance(entry, dict) or entry.get("url") != url:
+        return None
+    try:
+        return time.time() - float(entry.get("at") or 0)
+    except (TypeError, ValueError):
+        return None
+
+
+def _cached_get(state_dir: Path, url: str, fetch) -> "tuple[dict | list | None, str | None]":
+    """A day-long cache keyed by URL only, never by credential; failures and empty answers are not cached."""
+    import hashlib
+    entry_path = state_dir / "responses" / (hashlib.sha256(url.encode("utf-8")).hexdigest()[:40] + ".json")
+    entry = _load_state_json(entry_path, None)
+    age = _cache_entry_age(entry, url)
+    if age is not None and 0 <= age < _ADVISORY_CACHE_TTL_SECONDS:
+        return entry.get("data"), None
+    data, err = fetch()
+    if err is None and not _is_empty_advisory_answer(data):
+        try:
+            _store_state_json(entry_path, {"url": url, "at": time.time(), "data": data})
+        except OSError:
+            pass  # an answer that cannot be cached is still returned
+    return data, err
 
 
 _NVD_TAG_MAP = {
@@ -700,14 +979,24 @@ def _extract_nvd(data: "dict | None", cve_id: str) -> dict:
         return src
     cve = vulns[0].get("cve", {})
     metrics = cve.get("metrics", {})
-    for key, ver in [("cvssMetricV31", 3), ("cvssMetricV30", 3), ("cvssMetricV2", 2)]:
-        for entry in metrics.get(key, []):
-            d = entry.get("cvssData", {})
-            score = d.get("baseScore")
-            if score is not None:
-                sev = d.get("baseSeverity", "").lower()
-                src["cvss"] = {"version": ver, "score": float(score), "vector": d.get("vectorString")}
-                src["severity"] = sev if sev in ("critical", "high", "medium", "low") else None
+    # NVD lists its own score as type "Primary" and a CNA's (often GitHub's) as "Secondary".
+    # Prefer NVD's own across EVERY version before any CNA score, so the source stays
+    # independent; within a type prefer 3.x (what the scan and the environmental re-score use)
+    # over 4.0, then 2.0.
+    order = [("cvssMetricV31", 3), ("cvssMetricV30", 3), ("cvssMetricV40", 4), ("cvssMetricV2", 2)]
+    for want_primary in (True, False):
+        for key, ver in order:
+            for entry in metrics.get(key, []):
+                if (entry.get("type") == "Primary") != want_primary:
+                    continue
+                d = entry.get("cvssData", {})
+                score = d.get("baseScore")
+                if score is not None:
+                    sev = (d.get("baseSeverity") or entry.get("baseSeverity") or "").lower()
+                    src["cvss"] = {"version": ver, "score": float(score), "vector": d.get("vectorString")}
+                    src["severity"] = sev if sev in ("critical", "high", "medium", "low") else None
+                    break
+            if src["cvss"]:
                 break
         if src["cvss"]:
             break
@@ -721,32 +1010,88 @@ def _extract_nvd(data: "dict | None", cve_id: str) -> dict:
     return src
 
 
-def _parse_osv_ranges(affected: list, pkg_name: "str | None") -> "tuple[str|None, str|None]":
-    """Return (affected_range, fix_version) from OSV affected[] array."""
-    def _from_entry(aff: dict) -> "tuple[str|None, str|None]":
-        for rng in aff.get("ranges", []):
-            if rng.get("type") in ("SEMVER", "ECOSYSTEM"):
-                introduced = fixed = None
-                for ev in rng.get("events", []):
-                    if "introduced" in ev:
-                        introduced = ev["introduced"]
-                    if "fixed" in ev:
-                        fixed = ev["fixed"]
-                if fixed:
-                    ar = f"< {fixed}" if not introduced or introduced == "0" else f">= {introduced}, < {fixed}"
-                    return ar, fixed
-        return None, None
+def _compare_versions(left: str, right: str, ecosystem: str) -> "int | None":
+    mr = _make_report_module()
+    if mr is None:
+        return None
+    left_key, right_key = mr._version_sort_key(left, ecosystem), mr._version_sort_key(right, ecosystem)
+    if left_key == (0,) or right_key == (0,):
+        return None
+    if ecosystem == "maven":
+        left_key, right_key = left_key[:-1], right_key[:-1]
+    return (left_key > right_key) - (left_key < right_key)
 
-    candidates = []
-    if pkg_name:
-        candidates = [a for a in affected if a.get("package", {}).get("name", "").lower() == pkg_name.lower()]
-    if not candidates:
-        candidates = affected
-    for aff in candidates:
-        ar, fv = _from_entry(aff)
-        if fv:
-            return ar, fv
-    return None, None
+
+_RANGE_CLAUSE = re.compile(r"^\s*(>=|<=|>|<|=)?\s*(\S+)\s*$")
+_RANGE_TESTS = {
+    ">=": lambda comparison: comparison >= 0,
+    ">":  lambda comparison: comparison > 0,
+    "<=": lambda comparison: comparison <= 0,
+    "<":  lambda comparison: comparison < 0,
+    "=":  lambda comparison: comparison == 0,
+}
+
+
+def _range_holds(range_text: "str | None", version: str, ecosystem: str) -> "bool | None":
+    for clause in str(range_text or "").split(","):
+        match = _RANGE_CLAUSE.match(clause)
+        if not match:
+            return None
+        comparison = _compare_versions(version, match.group(2), ecosystem)
+        if comparison is None:
+            return None
+        if not _RANGE_TESTS[match.group(1) or "="](comparison):
+            return False
+    return True
+
+
+_OSV_RANGE_CLOSERS = (("fixed", "<", True), ("last_affected", "<=", False), ("limit", "<", False))
+
+
+def _osv_intervals(aff: dict) -> "list[tuple[str | None, str | None]]":
+    intervals = []
+    for rng in aff.get("ranges") or []:
+        if rng.get("type") not in ("SEMVER", "ECOSYSTEM"):
+            continue
+        start, open_interval = None, False
+        for event in rng.get("events") or []:
+            if "introduced" in event:
+                start = None if event["introduced"] == "0" else event["introduced"]
+                open_interval = True
+                continue
+            closer = next((c for c in _OSV_RANGE_CLOSERS if c[0] in event), None)
+            if not open_interval or closer is None:
+                continue
+            key, operator, fixes = closer
+            bound = f"{operator} {event[key]}"
+            intervals.append((f">= {start}, {bound}" if start else bound, event[key] if fixes else None))
+            open_interval = False
+        if open_interval:
+            intervals.append((f">= {start}" if start else None, None))
+    return intervals
+
+
+def _interval_verdict(range_text: "str | None", installed: str, ecosystem: str) -> "bool | None":
+    return True if range_text is None else _range_holds(range_text, installed, ecosystem)
+
+
+def _pick_holding(items: list, range_of, installed: "str | None", ecosystem: str, fallback):
+    if installed is not None:
+        verdicts = [(item, _interval_verdict(range_of(item), installed, ecosystem)) for item in items]
+        held = next((item for item, verdict in verdicts if verdict), None)
+        if held is not None or not any(verdict is None for _item, verdict in verdicts):
+            return held
+    return fallback(items)
+
+
+def _parse_osv_ranges(affected: list, pkg_name: "str | None", ecosystem: str = "",
+                      installed: "str | None" = None) -> "tuple[str|None, str|None]":
+    """Return (affected_range, fix_version) of the named entry's interval holding `installed`."""
+    candidates = [a for a in affected if _advisory_names_package(a.get("package"), pkg_name, ecosystem)]
+    intervals = [interval for aff in candidates for interval in _osv_intervals(aff)]
+    picked = _pick_holding(intervals, lambda interval: interval[0], installed, ecosystem,
+                           lambda items: next((interval for interval in items if interval[1]), None))
+    return picked or (None, None)
 
 
 def _parse_purl(purl: str) -> "tuple[str, str, str | None]":
@@ -755,13 +1100,14 @@ def _parse_purl(purl: str) -> "tuple[str, str, str | None]":
     if p.startswith("pkg:"):
         p = p[4:]
     eco, _, rest = p.partition("/")
-    name, sep, ver = rest.rpartition("@")
-    if not sep:
+    at = rest.rfind("@")
+    if at <= 0 or at < rest.rfind("/"):
         return eco.lower(), rest, None
-    return eco.lower(), name, ver or None
+    return eco.lower(), rest[:at], rest[at + 1:] or None
 
 
-def _extract_osv(data: "dict | None", cve_id: str, pkg_name: "str | None") -> dict:
+def _extract_osv(data: "dict | None", cve_id: str, pkg_name: "str | None", ecosystem: str = "",
+                 installed: "str | None" = None) -> dict:
     src = _empty_source("osv", f"https://osv.dev/vulnerability/{cve_id}")
     if not isinstance(data, dict) or data.get("code"):
         return src
@@ -771,22 +1117,22 @@ def _extract_osv(data: "dict | None", cve_id: str, pkg_name: "str | None") -> di
         src["advisory_id"] = next((a for a in data.get("aliases", []) if a.startswith("GHSA-")), None)
     sev = (data.get("database_specific") or {}).get("severity", "").lower()
     src["severity"] = sev if sev in ("critical", "high", "medium", "low") else None
+    # OSV publishes vectors only. Keep a 3.x vector over a 4.0 one when both are present: a 3.x
+    # vector can be scored (_scored_cvss) and matches what the scan and re-score use.
+    by_type = {}
     for sev_entry in data.get("severity") or []:
-        sev_type = sev_entry.get("type", "")
-        vector = sev_entry.get("score")
-        if not vector:
-            continue
-        if sev_type == "CVSS_V4":
-            src["cvss"] = {"version": 4, "score": None, "vector": vector}
+        if sev_entry.get("score"):
+            by_type.setdefault(sev_entry.get("type", ""), sev_entry["score"])
+    for sev_type, ver in (("CVSS_V3", 3), ("CVSS_V4", 4), ("CVSS_V2", 2)):
+        if sev_type in by_type:
+            src["cvss"] = {"version": ver, "score": None, "vector": by_type[sev_type]}
             break
-        if sev_type == "CVSS_V3" and not src["cvss"]:
-            src["cvss"] = {"version": 3, "score": None, "vector": vector}
-        elif sev_type == "CVSS_V2" and not src["cvss"]:
-            src["cvss"] = {"version": 2, "score": None, "vector": vector}
-    src["affected_range"], src["fix_version"] = _parse_osv_ranges(data.get("affected") or [], pkg_name)
+    src["affected_range"], src["fix_version"] = _parse_osv_ranges(data.get("affected") or [], pkg_name, ecosystem, installed)
     if not src["fix_version"]:
         git_commits: list[str] = []
         for aff in data.get("affected") or []:
+            if aff.get("package") and not _advisory_names_package(aff.get("package"), pkg_name, ecosystem):
+                continue
             for rng in aff.get("ranges") or []:
                 if rng.get("type") == "GIT":
                     for ev in rng.get("events") or []:
@@ -804,19 +1150,41 @@ def _extract_osv(data: "dict | None", cve_id: str, pkg_name: "str | None") -> di
     return src
 
 
-_PURL_TO_GH_ECOSYSTEM = {
-    "pypi": "pypi",
-    "npm":  "npm",
-    "gem":  "rubygems",
-}
+def _follow_osv_ghsa_aliases(src: dict, data: dict, pkg_name: "str | None", fetch, ecosystem: str = "",
+                             installed: "str | None" = None) -> None:
+    aliases = [a for a in data.get("aliases") or []
+               if isinstance(a, str) and re.fullmatch(r"GHSA(?:-[0-9a-z]{4}){3}", a, re.I)]
+    for alias in aliases[:3]:
+        alias_data, _err = fetch(f"https://api.osv.dev/v1/vulns/{alias}")
+        if not isinstance(alias_data, dict) or alias_data.get("code"):
+            continue
+        affected_range, fix_version = _parse_osv_ranges(alias_data.get("affected") or [], pkg_name, ecosystem, installed)
+        if fix_version:
+            src["affected_range"], src["fix_version"] = affected_range, fix_version
+            return
 
 
-def _extract_github(data: "list | dict | None", cve_id: str, pkg_name: "str | None", ecosystem: str = "") -> dict:
+def _gh_named_rows(vulns: list, pkg_name: "str | None", ecosystem: str) -> list:
+    return [v for v in vulns if isinstance(v, dict) and _advisory_names_package(v.get("package"), pkg_name, ecosystem)]
+
+
+def _gh_package_match(vulns: list, pkg_name: "str | None", ecosystem: str,
+                      installed: "str | None" = None) -> "dict | None":
+    return _pick_holding(_gh_named_rows(vulns, pkg_name, ecosystem), lambda row: row.get("vulnerable_version_range"),
+                         installed, ecosystem, lambda rows: next(iter(rows), None))
+
+
+def _extract_github(data: "list | dict | None", cve_id: str, pkg_name: "str | None", ecosystem: str = "",
+                    installed: "str | None" = None) -> dict:
     src = _empty_source("github", None)
     if isinstance(data, dict):
         adv = data
-    elif isinstance(data, list) and data:
-        adv = data[0]
+    elif isinstance(data, list):
+        advisories = [a for a in data if isinstance(a, dict)]
+        adv = next((a for a in advisories if _gh_package_match(a.get("vulnerabilities") or [], pkg_name, ecosystem, installed)),
+                   next((a for a in advisories if _gh_named_rows(a.get("vulnerabilities") or [], pkg_name, ecosystem)), None))
+        if adv is None:
+            return src
     else:
         return src
     ghsa = adv.get("ghsa_id")
@@ -835,18 +1203,7 @@ def _extract_github(data: "list | dict | None", cve_id: str, pkg_name: "str | No
                 version = 3
         src["cvss"] = {"version": version, "score": float(cvss_raw["score"]), "vector": vector}
     vulns = adv.get("vulnerabilities") or []
-    gh_ecosystem = _PURL_TO_GH_ECOSYSTEM.get((ecosystem or "").lower())
-    match = None
-    if pkg_name and gh_ecosystem:
-        match = next((v for v in vulns
-                      if v.get("package", {}).get("name", "").lower() == pkg_name.lower()
-                      and v.get("package", {}).get("ecosystem", "").lower() == gh_ecosystem.lower()), None)
-    if not match and pkg_name:
-        match = next((v for v in vulns
-                      if v.get("package", {}).get("name", "").lower() == pkg_name.lower()), None)
-    if not match and gh_ecosystem:
-        match = next((v for v in vulns
-                      if v.get("package", {}).get("ecosystem", "").lower() == gh_ecosystem.lower()), None)
+    match = _gh_package_match(vulns, pkg_name, ecosystem, installed)
     if match:
         src["affected_range"] = match.get("vulnerable_version_range")
         src["fix_version"] = match.get("first_patched_version") or None
@@ -881,18 +1238,63 @@ def _extract_epss(data: "dict | None", cve_id: str) -> "tuple[float|None, float|
 # triage-lookup
 # ---------------------------------------------------------------------------
 
+def _installed_version(purl: str) -> "str | None":
+    return urllib.parse.unquote(_parse_purl(purl)[2] or "") or None
+
+
+def _source_answered(error: "str | None") -> bool:
+    return error is None or error == "HTTP 404"
+
+
+def _apply_derived_fix(triage: dict, sources: tuple, answered: bool) -> None:
+    fixing = next((s for s in sources if s.get("fix_version")), None)
+    ranging = fixing if fixing and fixing.get("affected_range") else next((s for s in sources if s.get("affected_range")), None)
+    for key, source in (("fix_version", fixing), ("affected_range", ranging)):
+        if source:
+            triage[key] = source[key]
+        elif answered:
+            triage.pop(key, None)
+
+
+_PLAIN_VERSION = re.compile(r"^v?\d+(?:\.\d+)*(?:[-.]?[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?(?:\+[0-9A-Za-z.-]+)?$")
+_COMMIT_HASH = re.compile(r"^[0-9a-f]{7,40}$")
+
+
+def _is_plain_version(value: object) -> bool:
+    return isinstance(value, str) and bool(_PLAIN_VERSION.match(value)) and not _COMMIT_HASH.match(value)
+
+
+def _drop_unreachable_fix(triage: dict, purl: str) -> None:
+    installed = _installed_version(purl)
+    if not _is_plain_version(installed):
+        return
+    ecosystem = _ecosystem_from_purl(purl).lower()
+    fix = triage.get("fix_version")
+    comparison = _compare_versions(fix, installed, ecosystem) if _is_plain_version(fix) else None
+    if comparison is not None and comparison <= 0:
+        print(f"Dropped fix_version {fix}: it is not newer than the installed {installed}.", file=sys.stderr)
+        triage.pop("fix_version")
+    if isinstance(triage.get("affected_range"), str) and _range_holds(triage["affected_range"], installed, ecosystem) is False:
+        print(f"Dropped affected_range {triage['affected_range']}: it does not hold the installed {installed}.", file=sys.stderr)
+        triage.pop("affected_range")
+
+
 def cmd_triage_lookup(args) -> int:
     db_path  = Path(args.plan)
     conn     = _open_db(db_path)
     cve_id   = args.cve
     row      = _get_finding_row(conn, args.manifest, args.purl, cve_id)
-    pkg_name  = _pkg_name_from_purl(args.purl)
-    ecosystem = _ecosystem_from_purl(args.purl)
+    pkg_name  = _advisory_pkg_name(row["purl"])
+    ecosystem = _ecosystem_from_purl(row["purl"]).lower()
+    installed = _installed_version(row["purl"])
     is_ghsa  = cve_id.upper().startswith("GHSA-")
 
     nvd_url = f"https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={cve_id}"
     nvd_api_key = os.environ.get("NVD_API_KEY")
     nvd_headers = {"apiKey": nvd_api_key} if nvd_api_key else None
+    # NVD is opt-in: without a key its 5-requests-per-30-s budget stalls whole triage runs, and
+    # the scanner now supplies the CVSS vector. OSV + GitHub still give ranges, fixes and refs.
+    use_nvd = bool(nvd_api_key) and not is_ghsa
 
     gh_url = (
         f"https://api.github.com/advisories/{cve_id}"
@@ -900,24 +1302,39 @@ def cmd_triage_lookup(args) -> int:
         f"https://api.github.com/advisories?cve_id={cve_id}"
     )
 
-    fetch_sources = "GitHub Advisory / OSV" if is_ghsa else "NVD / OSV / GitHub Advisory / FIRST EPSS"
+    if is_ghsa:
+        fetch_sources = "GitHub Advisory / OSV"
+    elif use_nvd:
+        fetch_sources = "NVD / OSV / GitHub Advisory / FIRST EPSS"
+    else:
+        fetch_sources = "OSV / GitHub Advisory / FIRST EPSS (NVD skipped: set NVD_API_KEY to include it)"
     print(f"Fetching {cve_id} from {fetch_sources} ...", file=sys.stderr)
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        osv_f  = pool.submit(_http_get, f"https://api.osv.dev/v1/vulns/{cve_id}")
-        gh_f   = pool.submit(_http_get, gh_url)
-        nvd_f  = None if is_ghsa else pool.submit(_http_get, nvd_url, nvd_headers)
-        epss_f = None if is_ghsa else pool.submit(_http_get, f"https://api.first.org/data/v1/epss?cve={cve_id}")
+    state_dir = _advisory_state_dir(db_path)
 
-    nvd_data,  nvd_err  = nvd_f.result()  if nvd_f  else (None, "not applicable for GHSA advisories")
+    def cached(url, fetch=None):
+        return _cached_get(state_dir, url, fetch or (lambda: _http_get(url)))
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        osv_f  = pool.submit(cached, f"https://api.osv.dev/v1/vulns/{cve_id}")
+        gh_f   = pool.submit(cached, gh_url)
+        nvd_f  = pool.submit(cached, nvd_url, lambda: _nvd_get(state_dir, nvd_url, nvd_headers)) if use_nvd else None
+        epss_f = None if is_ghsa else pool.submit(cached, f"https://api.first.org/data/v1/epss?cve={cve_id}")
+
+    if nvd_f:
+        nvd_data, nvd_err = nvd_f.result()
+    else:
+        nvd_data, nvd_err = None, ("not applicable for GHSA advisories" if is_ghsa else _NVD_SKIPPED_OPT_IN)
     osv_data,  osv_err  = osv_f.result()
     gh_data,   gh_err   = gh_f.result()
     epss_data, epss_err = epss_f.result() if epss_f else (None, None)
     epss_score, epss_pct = _extract_epss(epss_data, cve_id)
 
     nvd_src    = _extract_nvd(nvd_data, cve_id)
-    osv_src    = _extract_osv(osv_data, cve_id, pkg_name)
-    github_src = _extract_github(gh_data, cve_id, pkg_name, ecosystem=ecosystem)
+    osv_src    = _extract_osv(osv_data, cve_id, pkg_name, ecosystem, installed)
+    if not osv_src["fix_version"] and isinstance(osv_data, dict) and not osv_data.get("code"):
+        _follow_osv_ghsa_aliases(osv_src, osv_data, pkg_name, cached, ecosystem, installed)
+    github_src = _extract_github(gh_data, cve_id, pkg_name, ecosystem=ecosystem, installed=installed)
 
     if nvd_err:  nvd_src["error"]    = nvd_err
     if osv_err:  osv_src["error"]    = osv_err
@@ -926,19 +1343,22 @@ def cmd_triage_lookup(args) -> int:
     triage = json.loads(row["triage"]) if row["triage"] else {}
     triage["sources"] = [nvd_src, osv_src, github_src]
 
+    # The first source with a SCORE wins. OSV publishes vectors only, so a 3.x vector gets its
+    # score computed; a 4.0-only OSV entry stays unscored and is skipped, so it can never leave
+    # `triage.cvss.score` empty while another source (or the scanner) has one.
     for src in (nvd_src, github_src, osv_src):
-        if src.get("cvss"):
-            triage.setdefault("cvss", src["cvss"])
+        cvss = _scored_cvss(src.get("cvss"))
+        if cvss:
+            # setdefault keeps an earlier lookup's score; an empty one (written by an older
+            # version from a vector-only source) is replaced.
+            if (triage.get("cvss") or {}).get("score") is None:
+                triage["cvss"] = cvss
             break
 
     if epss_score is not None:
         triage["epss"] = {"score": epss_score, "percentile": epss_pct}
 
-    for src in (github_src, osv_src):
-        if src.get("fix_version") and "fix_version" not in triage:
-            triage["fix_version"] = src["fix_version"]
-        if src.get("affected_range") and "affected_range" not in triage:
-            triage["affected_range"] = src["affected_range"]
+    _apply_derived_fix(triage, (github_src, osv_src), answered=_source_answered(osv_err) and _source_answered(gh_err))
 
     if "triaged_at" not in triage:
         triage["triaged_at"] = _now_iso()
@@ -953,10 +1373,18 @@ def cmd_triage_lookup(args) -> int:
 
     cvss = triage.get("cvss") or {}
     epss = triage.get("epss") or {}
+    # The scanner's own vector, PRINTED (never written into triage.cvss) when no lookup source
+    # had one, so the triager always sees what the score is made of.
+    scan_cvss = (json.loads(row["assessment"] or "{}").get("cvss") or {})
+    vector, vector_from = cvss.get("vector"), ""
+    if not vector and scan_cvss.get("vector"):
+        vector, vector_from = scan_cvss["vector"], "  (from the rl-protect scan)"
     print(f"cve:            {cve_id}")
     print(f"purl:           {args.purl}")
     print(f"cvss_score:     {cvss.get('score')}")
-    print(f"cvss_vector:    {cvss.get('vector')}")
+    print(f"cvss_vector:    {vector}{vector_from}")
+    if scan_cvss.get("vector_mismatch"):
+        print("cvss_warning:   the scan's vector does not produce the scan's base score; trust neither blindly")
     print(f"epss_score:     {epss.get('score')}  (percentile {epss.get('percentile')})")
     print(f"affected_range: {triage.get('affected_range')}")
     print(f"fix_version:    {triage.get('fix_version')}")
@@ -1035,6 +1463,23 @@ def _find_manifests_module():
         except Exception:
             _FIND_MANIFESTS_MODULE = False
     return _FIND_MANIFESTS_MODULE or None
+
+
+_MAKE_REPORT_MODULE = None
+
+
+def _make_report_module():
+    global _MAKE_REPORT_MODULE
+    if _MAKE_REPORT_MODULE is None:
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("_mr_for_versions", str(COMPANION_SCRIPTS["make_report"]))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _MAKE_REPORT_MODULE = mod
+        except Exception:
+            _MAKE_REPORT_MODULE = False
+    return _MAKE_REPORT_MODULE or None
 
 
 def _lock_basenames() -> "set[str]":
@@ -1475,6 +1920,33 @@ def _carry_governance_acceptance(previous: list, current: list) -> list:
     return current
 
 
+def _import_cvss(raw) -> dict:
+    """The plan's assessment.cvss from a report's `cvss` object: {version, score, vector}, plus
+    `vector_mismatch: True` when the vector's computed 3.x base score differs from the reported
+    one by more than 0.1. Fail-open on every field: the report is external input, so a missing,
+    malformed or non-numeric value never crashes `create`. The vector's own prefix wins over a
+    disagreeing `version`; the reported score is kept as the displayed score either way."""
+    raw = raw if isinstance(raw, dict) else {}
+    try:
+        reported = raw.get("baseScore")
+        score = round(float(reported), 1) if reported is not None else None
+    except (TypeError, ValueError):
+        score = None
+    if score is None:   # no usable reported score: use the vector's computed one, else 0.0
+        score = cvss_calc.base_score(cvss_calc.parse_vector(raw.get("vector"))) or 0.0
+    try:
+        version = int(float(raw.get("version", 3)))
+    except (TypeError, ValueError):
+        version = 3
+    parsed, mismatch = cvss_calc.check_base(raw.get("vector"), score)
+    if parsed:
+        version = cvss_calc.vector_major(parsed)
+    out = {"version": version, "score": score, "vector": parsed["vector"] if parsed else None}
+    if mismatch:
+        out["vector_mismatch"] = True
+    return out
+
+
 def _build_packages(packages_raw: list, manifest_id: str) -> list:
     packages = []
     for pkg in packages_raw:
@@ -1488,15 +1960,12 @@ def _build_packages(packages_raw: list, manifest_id: str) -> list:
         findings: list = []
 
         for cve_id, cve_data in pkg_analysis.get("vulnerabilities", {}).items():
-            score = float(cve_data.get("cvss", {}).get("baseScore", 0))
+            cvss = _import_cvss(cve_data.get("cvss"))
+            score = cvss["score"]
             exploit = cve_data.get("exploit", [])
             assessment = {
                 "status": "fail",
-                "cvss": {
-                    "version": int(cve_data.get("cvss", {}).get("version", 3)),
-                    "score":   round(score, 1),
-                    "vector":  None,
-                },
+                "cvss": cvss,
                 "exploit": exploit,
                 "reachability": {
                     "state": "in_triage",
@@ -2054,10 +2523,7 @@ def cmd_refresh_package(args) -> int:
         return 1
 
     conn = _open_db(db_path)
-    old_row = conn.execute(
-        "SELECT purl, provenance, governance, scenarios, ai_code_intent FROM packages "
-        "WHERE manifest_id=? AND (purl=? OR instr(purl,?)>0) LIMIT 1",
-        (args.manifest, args.purl, want_base)).fetchone()
+    old_row = _package_row_by_purl(conn, args.manifest, args.purl, "purl, provenance, governance, scenarios, ai_code_intent")
     if old_row is None:
         conn.close()
         print(json.dumps({"ok": False, "purl": args.purl, "reason": "package not found in plan"}))
@@ -2560,6 +3026,9 @@ def cmd_assess(args) -> int:
     if err:
         print(f"Error: {err}", file=sys.stderr)
         sys.exit(1)
+    if args.entry_actor and args.state != "exploitable":
+        print("Error: --entry-actor applies only to --state exploitable (a not-reachable finding has no actor)", file=sys.stderr)
+        sys.exit(1)
 
     db_path = Path(args.plan)
     conn    = _open_db(db_path)
@@ -2578,6 +3047,8 @@ def cmd_assess(args) -> int:
         "confidence":    args.confidence,
         "taint_path":    taint_path,
     }
+    if args.entry_actor:
+        assessment["reachability"]["entry_actor"] = args.entry_actor
     triage = json.loads(row["triage"]) if row["triage"] else {}
     triage_changed = False
     if args.notes is not None:
@@ -2752,6 +3223,16 @@ def cmd_assess_batch(args) -> int:
         if tp_err:
             print(f"Error: {tp_err} (finding {cve})", file=sys.stderr)
             sys.exit(1)
+        if "entry_actor" in entry:
+            print(f"Error: entry_actor belongs inside the entry's 'assessment' object (finding {cve})", file=sys.stderr)
+            sys.exit(1)
+        entry_actor = data.get("entry_actor")
+        if entry_actor is not None and entry_actor not in ENTRY_ACTORS:
+            print(f"Error: invalid entry_actor '{entry_actor}' for {cve} — must be one of: {sorted(ENTRY_ACTORS)}", file=sys.stderr)
+            sys.exit(1)
+        if entry_actor and state != "exploitable":
+            print(f"Error: entry_actor applies only to state exploitable (finding {cve})", file=sys.stderr)
+            sys.exit(1)
 
         row        = _get_finding_row(conn, manifest_id, purl, cve)
         assessment = json.loads(row["assessment"])
@@ -2766,6 +3247,8 @@ def cmd_assess_batch(args) -> int:
             "confidence":    confidence,
             "taint_path":    taint_path,
         }
+        if entry_actor:
+            assessment["reachability"]["entry_actor"] = entry_actor
 
         triage = json.loads(row["triage"]) if row["triage"] else {}
         triage_changed = False
@@ -3035,6 +3518,25 @@ def _propagate_acceptance_to_hosts(conn, cve: str, src_purl: str, remediation_js
     return hosts
 
 
+def _env_metrics_error(conn, metrics) -> "str | None":
+    """Shape-check the triager's threat-model CVSS metrics and require every quote to appear in
+    the plan's CURRENT threat model, so a metric can only be backed by what the user wrote. The
+    render re-checks the quotes (cvss_calc.environmental), so a later model edit drops a metric
+    whose quote no longer matches."""
+    err = cvss_calc.validate_tm_metrics(metrics)
+    if err:
+        return err
+    row = conn.execute("SELECT value FROM plan_meta WHERE key='threat_model'").fetchone()
+    model = json.loads(row["value"]) if row and row["value"] else ""
+    if metrics and not (model or "").strip():
+        return "env_metrics need a threat model, and this plan has none (plan.py modeling returns an empty string)"
+    norm = cvss_calc._norm(model)
+    for i, m in enumerate(metrics):
+        if cvss_calc._norm(m["quote"]) not in norm:
+            return f"env_metrics[{i}].quote is not a verbatim quote from the threat model: {m['quote']!r}"
+    return None
+
+
 def cmd_triage(args) -> int:
     data: dict = {
         "verdict":             args.verdict,
@@ -3086,6 +3588,12 @@ def cmd_triage(args) -> int:
         data["fix_version_revised"] = fvr
     if args.notes is not None:
         data["notes"] = args.notes
+    if args.env_json is not None:
+        try:
+            data["env_metrics"] = json.loads(args.env_json)
+        except json.JSONDecodeError as exc:
+            print(f"Error: invalid JSON in --env-json: {exc}", file=sys.stderr)
+            sys.exit(1)
 
     if args.source:
         sources = []
@@ -3104,10 +3612,16 @@ def cmd_triage(args) -> int:
 
     db_path = Path(args.plan)
     conn    = _open_db(db_path)
+    if "env_metrics" in data:
+        err = _env_metrics_error(conn, data["env_metrics"])
+        if err:
+            print(f"Error: {err}", file=sys.stderr)
+            sys.exit(1)
     row     = _get_finding_row(conn, args.manifest, args.purl, args.cve)
 
     triage = json.loads(row["triage"]) if row["triage"] else {}
     triage.update(data)
+    _drop_unreachable_fix(triage, row["purl"])
     if "triaged_at" not in triage:
         triage["triaged_at"] = _now_iso()
 
@@ -3439,10 +3953,16 @@ def cmd_triage_batch(args) -> int:
             if err:
                 print(f"Error: {err}", file=sys.stderr)
                 sys.exit(1)
+        if "env_metrics" in data:
+            err = _env_metrics_error(conn, data["env_metrics"])
+            if err:
+                print(f"Error: {err} (finding {cve})", file=sys.stderr)
+                sys.exit(1)
 
         row    = _get_finding_row(conn, manifest_id, purl, cve)
         triage = json.loads(row["triage"]) if row["triage"] else {}
         triage.update(data)
+        _drop_unreachable_fix(triage, row["purl"])
         if "triaged_at" not in triage:
             triage["triaged_at"] = _now_iso()
         triage_json = json.dumps(triage)
@@ -4174,6 +4694,9 @@ def main() -> None:
     p.add_argument("--confidence", default="heuristic", choices=sorted(REACHABILITY_CONFIDENCE),
                    help="How the verdict was reached (default: heuristic). "
                         "taint_confirmed = opengrep dataflow analysis.")
+    p.add_argument("--entry-actor", default=None, dest="entry_actor", choices=sorted(ENTRY_ACTORS),
+                   help="The most-untrusted actor taint-check.py --trace-callers reached the sink "
+                        "from (exploitable only). Drives the CVSS environmental re-score.")
     p.add_argument("--taint-step", action="append", default=[], dest="taint_step",
                    metavar="ROLE:FILE:LINE:LABEL",
                    help="Repeatable. One dataflow-trace step per flag; ROLE is source|step|sink, "
@@ -4262,6 +4785,10 @@ def main() -> None:
     p.add_argument("--notes", default=None)
     p.add_argument("--source", action="append", default=[], metavar="JSON",
                    help="Repeatable: one JSON object per source (nvd, osv, github)")
+    p.add_argument("--env-json", default=None, dest="env_json", metavar="JSON",
+                   help="Threat-model CVSS environmental metrics: a JSON array of "
+                        "{metric, to, reason, quote}; each quote must appear in the threat model. "
+                        "[] clears them.")
 
     p = subs.add_parser("remediate", help="Record fix outcome for a finding")
     p.add_argument("--plan", required=True, metavar="PATH")

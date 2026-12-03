@@ -33,13 +33,13 @@ directory — it returns the single preferred scan target per ecosystem-root, ap
 table below:
 
 ```bash
-python {find_manifests} discover --project {project_dir}
+python {find_manifests} discover --project {project_dir} --rl-protect-version "$(rl-protect --version)"
 ```
 
 Each entry is `{ecosystem, root, scan_target, kind, source_manifest, lock_regen, recommended_scope, recommended_target, supersedes}`.
 **Scan exactly the `scan_target` paths returned** — one report per ecosystem-root, at the entry's
 `recommended_scope` (see Step 2b). Ignore `supersedes` (the lower-priority files the lock supersedes).
-`recommended_target` is the PyPI artifact-selection target (`null` for npm/gem) — see
+`recommended_target` is the PyPI artifact-selection target (`null` for every other ecosystem) — see
 "Artifact selection" in Step 2b.
 
 **Preference (why lock files win).** A lock file pins every direct and transitive package to an *exact,
@@ -48,9 +48,11 @@ instead of the source manifest. This is preferred because:
 
 | Ecosystem | Preferred lock (`kind:lock`) → source-manifest fallback (`kind:manifest`) |
 |---|---|
-| npm  | `package-lock.json` / `pnpm-lock.yaml` → `package.json` |
-| PyPI | `poetry.lock` / `uv.lock` → `pyproject.toml` / `setup.cfg` / `requirements.txt` |
+| npm  | `package-lock.json` / `pnpm-lock.yaml` / `yarn.lock` → `package.json` |
+| PyPI | `poetry.lock` / `uv.lock` → `pyproject.toml` / `setup.cfg` / `requirements.txt` (or another `*requirements*.txt`) |
 | gem  | `Gemfile.lock` → `Gemfile` / `*.gemspec` |
+| Maven | no lock → `pom.xml` (`pkg:maven/{group}/{artifact}@{version}`; rl-protect 1.3.0 or newer) |
+| NuGet | no lock → `packages.config` (`pkg:nuget/{lowercased id}@{version}`; rl-protect 1.3.0 or newer) |
 
 If discovery returns only `kind:manifest` targets (no lock present), scan those exactly as before.
 Never hand-pick a file the helper did not return, and never scan a `supersedes` entry in addition to
@@ -95,6 +97,11 @@ rl-protect scan {scan-target} \
     # add {target-flags} for a PyPI target — see "Artifact selection" below
 ```
 
+**Maven `NOT ASSESSED`.** rl-protect reads a `pom.xml`'s parents and BOMs only from the local Maven
+repository (`~/.m2/repository`); it never downloads them. A dependency whose version comes from one
+that is not there is not assessed, and the scan prints a `NOT ASSESSED` line. Quote that line to the
+user in the hand-off and never call the manifest clean.
+
 ### Artifact selection (PyPI only, rl-protect >= 1.1.0.0)
 
 A PyPI version ships many artifacts (wheels per interpreter/platform, plus an sdist). CVEs are
@@ -103,7 +110,7 @@ a declared target the scanner picks a default artifact and the report may descri
 project never installs. Declare the platform and let the scanner select.
 
 **Do not derive the target yourself — discovery already did it.** Each `kind` entry from Step 1
-carries `recommended_target` (an object for a PyPI root, `null` for npm/gem). Turn it into flags:
+carries `recommended_target` (an object for a PyPI root, `null` for every other ecosystem). Turn it into flags:
 
 ```bash
 # {target} = the entry's recommended_target, verbatim
@@ -273,6 +280,8 @@ For each **package** in `reachability_traces`, grep once to check whether it is 
 - Not imported → `not_affected` / `component_not_present` for all CVEs of that package.
 - Imported → record NOTHING for that package. Its findings already carry `in_triage`, the plan's scan-time default, and the triager performs the function-level analysis. Writing `in_triage` entries only repeats the default, one row per CVE.
 
+Maven and NuGet code imports namespaces, not package names (guava is `com.google.common`), and many of these packages load with no import at all (logging backends, JDBC drivers, starters, anything wired by config or reflection). For a `pkg:maven` / `pkg:nuget` package, record `component_not_present` only when you know the package's real namespace and it appears nowhere in `**/*.{java,kt,scala,groovy}` / `**/*.{cs,vb,fs}`; otherwise record nothing, so it stays `in_triage`.
+
 Collect the `not_affected` results and submit them in a **single** `assess-batch` call — do not call `assess` once per CVE, and skip the call entirely when every package is imported. Write the JSON array to a file and use `--data-file`:
 
 ```bash
@@ -300,6 +309,8 @@ For each entry in `malware_installed_checks`, verify the package is present:
 ```bash
 pip show {name}       # Python
 npm list {name}       # npm (from manifest directory)
+ls ~/.m2/repository/{group path}/{artifact}/{version}    # Maven ({group path} = groupId with . as /)
+ls {solution_dir}/packages/{Id}.{version} ~/.nuget/packages/{id}/{version}    # NuGet
 ```
 
 Do **not** triage malware findings here. The investigator owns all `type=threats` and `type=malware` verdicts (as `CONFIRMED_MALWARE`) after completing the exposure analysis. If the package is installed, flag it as urgent in your hand-off summary so the investigator prioritises it.
